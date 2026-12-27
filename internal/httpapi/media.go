@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"caravel/internal/buildinfo"
 	"caravel/internal/db"
 	"caravel/internal/imaging"
 )
@@ -282,7 +280,7 @@ func (s *Server) handleCreateMediaURL(w http.ResponseWriter, r *http.Request) {
 	credit := truncateBytes(strings.TrimSpace(req.Credit), maxCreditBytes)
 	license := truncateBytes(strings.TrimSpace(req.License), maxCreditBytes)
 
-	result, err := fetchImage(r.Context(), req.URL)
+	result, err := s.images.Fetch(r.Context(), req.URL)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "could not fetch image from url: "+err.Error())
 		return
@@ -338,43 +336,6 @@ func truncateBytes(s string, max int) string {
 		runes = runes[:len(runes)-1]
 	}
 	return string(runes)
-}
-
-// fetchImage downloads rawURL (bounded by imageFetchTimeout and
-// maxImageUploadBytes, same limits as a direct upload) and decodes/resizes
-// it exactly like an uploaded file, so a pasted-URL image ends up stored
-// and served identically to one the user uploaded directly.
-func fetchImage(ctx context.Context, rawURL string) (imaging.Result, error) {
-	fetchCtx, cancel := context.WithTimeout(ctx, imageFetchTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return imaging.Result{}, err
-	}
-	// Identify ourselves, the same way internal/geocode and internal/wikimedia
-	// do. Not politeness: Wikimedia answers the default Go User-Agent with
-	// 403, so without this every cover the assistant found on Wikipedia failed
-	// to download while the same URL opened fine in a browser.
-	req.Header.Set("User-Agent", "Caravel/"+buildinfo.Version+" (self-hosted trip planner)")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return imaging.Result{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return imaging.Result{}, fmt.Errorf("server returned status %d", resp.StatusCode)
-	}
-
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageUploadBytes+1))
-	if err != nil {
-		return imaging.Result{}, err
-	}
-	if len(data) > maxImageUploadBytes {
-		return imaging.Result{}, fmt.Errorf("image exceeds maximum size of %d bytes", maxImageUploadBytes)
-	}
-
-	return imaging.DecodeAndResizeBytes(data)
 }
 
 // handleServeMedia handles GET /api/media/{mediaId}/file — serves any asset

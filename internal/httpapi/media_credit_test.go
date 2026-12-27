@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"caravel/internal/safefetch"
 )
 
 // Storing where an image came from, and handing it back so it can be credited.
@@ -42,9 +44,18 @@ func pngServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// serverAllowingImagesFrom is a test server that may fetch images from img and,
+// as in production, from no other loopback address.
+func serverAllowingImagesFrom(t *testing.T, img *httptest.Server) *testServer {
+	t.Helper()
+	return newTestServerWithOptions(t, func(o *Options) {
+		o.ImageFetchPolicy = safefetch.Allowing(img.Listener.Addr().String())
+	})
+}
+
 func TestMediaByURLStoresProvenance(t *testing.T) {
-	ts := newTestServer(t)
 	img := pngServer(t)
+	ts := serverAllowingImagesFrom(t, img)
 	cookie := ts.login("alice")
 	tripID := ts.createTrip(cookie, "Iceland")
 	locationID := ts.createLocation(cookie, tripID, "Heger Tor")
@@ -99,8 +110,8 @@ func TestMediaByURLStoresProvenance(t *testing.T) {
 // pasted or uploaded has no credit, and the client must be able to tell that
 // apart from one that does.
 func TestAnImageWithNoProvenanceHasNoCredit(t *testing.T) {
-	ts := newTestServer(t)
 	img := pngServer(t)
+	ts := serverAllowingImagesFrom(t, img)
 	cookie := ts.login("alice")
 	tripID := ts.createTrip(cookie, "Iceland")
 	locationID := ts.createLocation(cookie, tripID, "A hotel")
@@ -126,8 +137,8 @@ func TestAnImageWithNoProvenanceHasNoCredit(t *testing.T) {
 // losing a picture because a credit URL was mistyped would be a worse outcome
 // than an uncredited picture.
 func TestBadProvenanceIsDroppedRatherThanRefused(t *testing.T) {
-	ts := newTestServer(t)
 	img := pngServer(t)
+	ts := serverAllowingImagesFrom(t, img)
 	cookie := ts.login("alice")
 	tripID := ts.createTrip(cookie, "Iceland")
 	locationID := ts.createLocation(cookie, tripID, "A hotel")

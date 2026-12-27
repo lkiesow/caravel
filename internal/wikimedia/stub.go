@@ -27,9 +27,9 @@ import (
 // So StubURL starts a server on loopback that answers the two API calls
 // Search makes and serves real PNGs from the URLs it returns. It is the same
 // shape as the assistant's fixture host (internal/assist/stub_fixture.go) and
-// exists for the same reason, with one difference worth noting: nothing here
-// weakens a security control. The image fetcher has no address policy to
-// relax, so this is a fixture and nothing more.
+// exists for the same reason, and it has the same cost: the image fetcher
+// refuses loopback, so a server using this fixture has to allow exactly this
+// one address. See StubAddr.
 //
 // # What it deliberately gets wrong
 //
@@ -126,6 +126,14 @@ var startStubFixture = sync.OnceValue(func() string {
 func StubImageURL() string {
 	startStubFixture()
 	return stubBase + "/img/" + stubImages[0].file
+}
+
+// StubAddr is the host:port the fixture listens on, starting it if need be. It
+// is for safefetch.Allowing: the address is chosen by the kernel, so no
+// configuration value can name it, and only a server running on a stub asks.
+func StubAddr() string {
+	startStubFixture()
+	return strings.TrimPrefix(stubBase, "http://")
 }
 
 // stubAnswer replies to whichever of Search's calls this is. Which one it is

@@ -102,7 +102,7 @@ func TestCreateTripMultipartRollsBackOnUnfetchableImageURL(t *testing.T) {
 
 	res := ts.createTripMultipartReq(cookie, []locationCreatePart{
 		{field: "trip", value: tripJSON("Nowhere")},
-		// A port nothing is listening on: the fetch fails, before any write.
+		// Loopback, which the image fetcher refuses, before any write.
 		{field: "image_url", value: "http://127.0.0.1:1/cover.png"},
 	})
 	if res.Code != http.StatusBadRequest {

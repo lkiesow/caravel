@@ -191,8 +191,8 @@ func TestCreateLocationMultipartRollsBackOnUnfetchableImageURL(t *testing.T) {
 
 	res := ts.createLocationMultipartReq(cookie, trip, []locationCreatePart{
 		{field: "location", value: locationJSON("Pergamon")},
-		// Port 0 is never listening, so this fails at dial without reaching
-		// anyone else's server.
+		// Loopback, which the image fetcher refuses, so this fails without
+		// reaching anyone else's server.
 		{field: "image_url", value: "http://127.0.0.1:0/nope.png"},
 	})
 	if res.Code != http.StatusBadRequest {

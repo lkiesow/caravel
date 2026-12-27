@@ -193,7 +193,7 @@ func (s *Server) stageImage(r *http.Request, tripID string) (*pendingImage, int,
 		credit := truncateBytes(strings.TrimSpace(r.FormValue("credit")), maxCreditBytes)
 		license := truncateBytes(strings.TrimSpace(r.FormValue("license")), maxCreditBytes)
 
-		result, err := fetchImage(r.Context(), rawURL)
+		result, err := s.images.Fetch(r.Context(), rawURL)
 		if err != nil {
 			return nil, http.StatusBadRequest, fmt.Errorf("could not fetch image from url: %w", err)
 		}

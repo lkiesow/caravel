@@ -3,14 +3,24 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"caravel/internal/safefetch"
 )
+
+// loopbackImages is a fetcher that may reach an httptest server, which the
+// production policy refuses.
+func loopbackImages() *imageFetcher {
+	return newImageFetcher(safefetch.AllowPrivateForTests())
+}
 
 // Fetching an image from a URL, and the header that decides whether it works.
 //
@@ -38,8 +48,8 @@ func TestFetchImageIdentifiesItselfToHostsThatInsist(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := fetchImage(context.Background(), srv.URL+"/cover.png"); err != nil {
-		t.Fatalf("fetchImage: %v (User-Agent was %q)", err, seen)
+	if _, err := loopbackImages().Fetch(context.Background(), srv.URL+"/cover.png"); err != nil {
+		t.Fatalf("fetch: %v (User-Agent was %q)", err, seen)
 	}
 	if !strings.Contains(seen, "Caravel") {
 		t.Errorf("User-Agent = %q, want one that names this application", seen)
@@ -80,9 +90,9 @@ func serveBytes(t *testing.T, body []byte) string {
 // Reported from the location editor, where picking a photo off the web failed
 // with "image exceeds maximum size of 15728640 bytes".
 func TestFetchImageAcceptsAnImageOverTheOldLimit(t *testing.T) {
-	res, err := fetchImage(context.Background(), serveBytes(t, paddedPNG(t, 20<<20)))
+	res, err := loopbackImages().Fetch(context.Background(), serveBytes(t, paddedPNG(t, 20<<20)))
 	if err != nil {
-		t.Fatalf("fetchImage: %v", err)
+		t.Fatalf("fetch: %v", err)
 	}
 	if len(res.Data) > 1<<20 {
 		t.Errorf("stored %d bytes; the downscale and re-encode should have made this tiny", len(res.Data))
@@ -90,11 +100,91 @@ func TestFetchImageAcceptsAnImageOverTheOldLimit(t *testing.T) {
 }
 
 func TestFetchImageStillRefusesAnImageOverTheLimit(t *testing.T) {
-	_, err := fetchImage(context.Background(), serveBytes(t, paddedPNG(t, maxImageUploadBytes+1)))
+	_, err := loopbackImages().Fetch(context.Background(), serveBytes(t, paddedPNG(t, maxImageUploadBytes+1)))
 	if err == nil {
-		t.Fatal("fetchImage accepted a body over maxImageUploadBytes")
+		t.Fatal("the fetcher accepted a body over maxImageUploadBytes")
 	}
 	if !strings.Contains(err.Error(), "exceeds maximum size") {
 		t.Errorf("error = %q, want the size limit rather than something incidental", err)
+	}
+}
+
+// The guard itself is tested in internal/safefetch. These check that it is
+// actually in front of the image fetcher, with the policy a server gets when
+// nobody asks for anything else.
+func TestFetchImageRefusesPrivateAddresses(t *testing.T) {
+	f := newImageFetcher(safefetch.Policy{})
+	for _, target := range []string{
+		serveBytes(t, paddedPNG(t, 0)), // loopback, and it would answer with an image
+		"http://10.0.0.1/a.png",
+		"http://192.168.1.1/a.png",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://[::1]/a.png",
+		"http://[fd00::1]/a.png",
+	} {
+		if _, err := f.Fetch(context.Background(), target); !errors.Is(err, errImageUnreachable) {
+			t.Errorf("Fetch(%s) = %v, want %v", target, err, errImageUnreachable)
+		}
+	}
+}
+
+// An allowed host redirecting somewhere private is the standard way around a
+// check that only looks at the URL it was given.
+func TestFetchImageRefusesARedirectToAPrivateAddress(t *testing.T) {
+	var reached atomic.Bool
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Store(true)
+	}))
+	defer internal.Close()
+	front := httptest.NewServer(http.RedirectHandler(internal.URL+"/secret.png", http.StatusFound))
+	defer front.Close()
+
+	f := newImageFetcher(safefetch.Allowing(front.Listener.Addr().String()))
+	if _, err := f.Fetch(context.Background(), front.URL+"/a.png"); !errors.Is(err, errImageUnreachable) {
+		t.Errorf("err = %v, want %v", err, errImageUnreachable)
+	}
+	if reached.Load() {
+		t.Error("the redirect was followed to the private server")
+	}
+}
+
+// Over HTTP, through all three endpoints that take an image URL. The answer has
+// to be the same whether something listens on the address or not: a difference
+// is a port scanner.
+func TestImageURLEndpointsDoNotRevealPrivateAddresses(t *testing.T) {
+	ts := newTestServer(t)
+	cookie := ts.login("alice")
+	tripID := ts.createTrip(cookie, "Iceland")
+
+	listening := serveBytes(t, paddedPNG(t, 0))
+	closed := httptest.NewServer(http.NotFoundHandler())
+	silent := closed.URL + "/cover.png"
+	closed.Close()
+
+	endpoints := map[string]func(target string) *httptest.ResponseRecorder{
+		"media url": func(target string) *httptest.ResponseRecorder {
+			return ts.do(http.MethodPost, "/api/trips/"+tripID+"/media/url", cookie, `{"url":"`+target+`"}`)
+		},
+		"create location": func(target string) *httptest.ResponseRecorder {
+			return ts.createLocationMultipartReq(cookie, tripID, []locationCreatePart{
+				{field: "location", value: locationJSON("Pergamon")},
+				{field: "image_url", value: target},
+			})
+		},
+		"create trip": func(target string) *httptest.ResponseRecorder {
+			return ts.createTripMultipartReq(cookie, []locationCreatePart{
+				{field: "trip", value: tripJSON("Nowhere")},
+				{field: "image_url", value: target},
+			})
+		},
+	}
+	for name, post := range endpoints {
+		open, shut := post(listening), post(silent)
+		if open.Code != http.StatusBadRequest || shut.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d and %d, want 400 for both", name, open.Code, shut.Code)
+		}
+		if open.Body.String() != shut.Body.String() {
+			t.Errorf("%s: a listening port answers %s and a closed one %s", name, open.Body, shut.Body)
+		}
 	}
 }

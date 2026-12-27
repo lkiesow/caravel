@@ -1385,7 +1385,7 @@ test.describe("creating a location is atomic", () => {
     await page.locator('.entry-form select[name="category"]').selectOption("stay");
     await page.locator(".tag-field__input").fill("hotel");
 
-    // Port 1 is not listening, so the server's fetch fails at dial without
+    // The server refuses to fetch from loopback, so this fails without
     // involving anybody else's host. The browser cannot load the preview
     // either, which is realistic -- but staging does not depend on that, so
     // the URL is still carried into the create.

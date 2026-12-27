@@ -113,6 +113,11 @@ var startStubFixture = sync.OnceValue(func() stubFixture {
 	return stubFixture{addr: addr, base: "http://" + addr}
 })
 
+// StubAddr is the host:port the fixture listens on, starting it if need be.
+// The stub proposes a cover image from this host, so the server has to let its
+// image fetcher reach it, under the same terms as the page fetcher above.
+func StubAddr() string { return startStubFixture().addr }
+
 // The pages. Deliberately plain HTML with a real <title> and a first paragraph
 // worth extracting, because that is what the source list shows and what a
 // human looking at a failing assertion has to recognise.

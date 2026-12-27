@@ -4,9 +4,9 @@
 // The threat is server-side request forgery. Caravel runs inside a network its
 // callers cannot reach, so "fetch this URL for me" is an invitation to read the
 // cloud metadata endpoint, a database admin panel on localhost, or a router on
-// the LAN. Two features now hand it such a URL: the assistant reads pages the
-// model asks for (a page can contain a link), and the map-link resolver follows
-// a redirect chain from a shortener.
+// the LAN. Three features hand it such a URL: the assistant reads pages the
+// model asks for (a page can contain a link), the map-link resolver follows a
+// redirect chain from a shortener, and an image can be added by URL.
 //
 // The guard is therefore not "sanitise the URL" but "resolve it and refuse
 // anything that is not a public address", applied three times:
@@ -75,7 +75,8 @@ func PublicOnly() Policy { return Policy{} }
 // Much narrower than AllowPrivateForTests: each entry is one exact address this
 // process itself just bound. The assistant's stub provider uses it for its
 // fixture host, which is what lets the browser suite exercise a live link and a
-// recorded source. It is still a weakening and should be read as one, but it
+// recorded source, and the image fetcher uses it for the hosts the stubs serve
+// pictures from. It is still a weakening and should be read as one, but it
 // opens one address rather than a class, the address is chosen by the kernel at
 // start-up, and no configuration value can name it.
 func Allowing(addrs ...string) Policy {

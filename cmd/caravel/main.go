@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	webassets "caravel"
@@ -18,6 +19,7 @@ import (
 	"caravel/internal/geocode"
 	"caravel/internal/httpapi"
 	"caravel/internal/metrics"
+	"caravel/internal/safefetch"
 	"caravel/internal/storagefs"
 	"caravel/internal/websearch"
 	"caravel/internal/wikimedia"
@@ -223,11 +225,28 @@ func serverOptions(cfg config.Config, opts httpapi.Options) httpapi.Options {
 	// above defaults the same way, which is what makes the two agree.
 	opts.AssistRateLimit = cfg.AssistRateLimit
 	opts.AssistMaxConcurrent = cfg.AssistMaxConcurrent
+	opts.ImageFetchPolicy = imageFetchPolicy(cfg)
 	opts.MapStyle = httpapi.MapStyleSettings{
 		URL:     cfg.MapStyleURL,
 		DarkURL: cfg.MapStyleDarkURL,
 	}
 	return opts
+}
+
+// imageFetchPolicy is where the server may fetch an image from by URL: public
+// addresses only, plus the fixture hosts of whichever stubs are in use. Those
+// serve their pictures from loopback, and without the exception the UI suite
+// could never see an image being saved.
+func imageFetchPolicy(cfg config.Config) safefetch.Policy {
+	var fixtures []string
+	if cfg.LLMURL == config.LLMStub {
+		fixtures = append(fixtures, assist.StubAddr())
+	}
+	// The stub web search borrows its picture from the stub encyclopaedia.
+	if strings.TrimSpace(cfg.WikimediaURL) == wikimedia.StubURL || cfg.SearchProvider == "stub" {
+		fixtures = append(fixtures, wikimedia.StubAddr())
+	}
+	return safefetch.Allowing(fixtures...)
 }
 
 // webImageSearch names the backend behind the web half of the image picker,

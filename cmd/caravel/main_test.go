@@ -2,11 +2,14 @@ package main
 
 import (
 	"net/netip"
+	"net/url"
 	"testing"
 	"testing/fstest"
 
+	"caravel/internal/assist"
 	"caravel/internal/config"
 	"caravel/internal/httpapi"
+	"caravel/internal/wikimedia"
 )
 
 // The gap these tests close is narrow and was expensive: internal/httpapi
@@ -104,5 +107,42 @@ func TestServerOptionsLeavesTheCollaboratorsAlone(t *testing.T) {
 	}
 	if _, err := opts.WebFS.Open("index.html"); err != nil {
 		t.Errorf("WebFS no longer serves the file it was given: %v", err)
+	}
+}
+
+// The image fetcher may reach a stub's fixture host only while that stub is in
+// use, and no other loopback address even then.
+func TestServerOptionsOpensTheImageFetcherToStubsOnly(t *testing.T) {
+	assistStub := "http://" + assist.StubAddr() + "/cover.png"
+	wikiStub := wikimedia.StubImageURL()
+	const other = "http://127.0.0.1:1/cover.png"
+
+	cases := []struct {
+		name        string
+		cfg         config.Config
+		allow, deny []string
+	}{
+		{"nothing stubbed", config.Config{LLMURL: "https://llm.example"}, nil, []string{assistStub, wikiStub, other}},
+		{"assistant", config.Config{LLMURL: config.LLMStub}, []string{assistStub}, []string{wikiStub, other}},
+		{"wikimedia", config.Config{WikimediaURL: wikimedia.StubURL}, []string{wikiStub}, []string{assistStub, other}},
+		{"search", config.Config{SearchProvider: "stub"}, []string{wikiStub}, []string{assistStub, other}},
+	}
+	for _, tc := range cases {
+		policy := serverOptions(tc.cfg, httpapi.Options{}).ImageFetchPolicy
+		check := func(target string, want bool) {
+			u, err := url.Parse(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := policy.Guard(u); (err == nil) != want {
+				t.Errorf("%s: Guard(%s) = %v, want allowed = %t", tc.name, target, err, want)
+			}
+		}
+		for _, target := range tc.allow {
+			check(target, true)
+		}
+		for _, target := range tc.deny {
+			check(target, false)
+		}
 	}
 }

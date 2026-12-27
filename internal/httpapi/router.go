@@ -18,6 +18,7 @@ import (
 	"caravel/internal/db"
 	"caravel/internal/geocode"
 	"caravel/internal/metrics"
+	"caravel/internal/safefetch"
 	"caravel/internal/storagefs"
 	"caravel/internal/webbundle"
 	"caravel/internal/websearch"
@@ -89,6 +90,9 @@ type Server struct {
 	// when it can search for images. Nil when none is configured, or when the
 	// one that is cannot (Ollama Cloud has no images endpoint).
 	ImageSearch websearch.ImageSearcher
+	// images fetches pictures from URLs that users and web pages supply. See
+	// Options.ImageFetchPolicy for where it may go.
+	images *imageFetcher
 	// assistSlots is a counting semaphore over in-flight assist runs; see
 	// DefaultAssistMaxConcurrent. A buffered channel rather than a mutex and
 	// a counter, so the non-blocking "is there room" question is one select.
@@ -136,6 +140,10 @@ type Options struct {
 	// Searcher is the configured web-search backend, shared with Assist. The
 	// image endpoint uses it only if it also implements websearch.ImageSearcher.
 	Searcher websearch.Searcher
+	// ImageFetchPolicy is where an image may be fetched from by URL. The zero
+	// value allows public addresses only, which is what a real instance gets;
+	// the exceptions are the stubs' loopback fixture hosts, and tests.
+	ImageFetchPolicy safefetch.Policy
 	// AssistRateLimit is runs per minute per client address. Zero takes
 	// defaultAssistRateLimit. This is the only thing bounding how *many* runs
 	// happen -- assist.Limits bounds what one run may spend -- so the
@@ -200,6 +208,7 @@ func NewServer(opts Options) *Server {
 		Geocoder:       opts.Geocoder,
 		Assist:         opts.Assist,
 		Wikimedia:      opts.Wikimedia,
+		images:         newImageFetcher(opts.ImageFetchPolicy),
 		// 20/minute/IP. Higher than login's 10 because a search is a normal,
 		// repeated action rather than a credential attempt, and still far
 		// under what would embarrass us upstream.

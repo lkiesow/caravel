@@ -57,6 +57,22 @@ The **full-size** image is a different matter: when a candidate is picked, the
 server fetches and stores it, exactly as it does for a pasted URL. Nothing on a
 saved page is hotlinked.
 
+## Only public addresses are fetched
+
+The server fetches an image by URL only from public addresses. A URL that leads
+to the machine itself or to a private network is refused, directly or through a
+redirect. Otherwise anyone who can add an image could use the server to look
+around the network it runs in. The error message does not say why an address
+could not be reached; the server's log does.
+
+Two consequences:
+
+- A picture on your own network, such as one on a NAS, has to be uploaded. The
+  same goes for images from a Wikipedia mirror on a private address.
+- These requests connect directly and ignore `HTTP_PROXY` and `HTTPS_PROXY`. On a
+  server that can only reach the internet through a proxy, adding an image by URL
+  does not work; uploading does.
+
 ## What the assistant does with this
 
 The assistant proposes a cover as part of a run, from the page it read: the

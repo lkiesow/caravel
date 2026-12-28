@@ -3,6 +3,7 @@ package safefetch
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -64,6 +65,73 @@ func TestGuardRefusesNonPublicTargets(t *testing.T) {
 				t.Errorf("reason = %q, want it to mention %q", blocked.Reason, tc.want)
 			}
 		})
+	}
+}
+
+// The ranges the net.IP helpers do not know about, at both ends of each, with
+// the public addresses right next to them. Checked through both the pre-flight
+// guard and the dial-time one, since a name can resolve to any of these.
+func TestSpecialRanges(t *testing.T) {
+	cases := []struct {
+		addr string
+		want string // substring of the refusal reason, or empty for allowed
+	}{
+		{"0.0.0.1", "this network"},
+		{"0.255.255.255", "this network"},
+		{"1.0.0.0", ""},
+
+		{"100.63.255.255", ""},
+		{"100.64.0.0", "Tailscale"},
+		{"100.127.255.255", "Tailscale"},
+		{"100.128.0.0", ""},
+		// The same address written as IPv4-mapped IPv6.
+		{"::ffff:100.64.0.1", "Tailscale"},
+
+		{"191.255.255.255", ""},
+		{"192.0.0.1", "protocol-assignment"},
+		{"192.0.1.0", ""},
+
+		{"198.17.255.255", ""},
+		{"198.18.0.0", "benchmarking"},
+		{"198.19.255.255", "benchmarking"},
+		{"198.20.0.0", ""},
+
+		{"240.0.0.0", "reserved"},
+		{"255.255.255.255", "reserved"},
+
+		{"64:ff9b:1::a00:1", "local NAT64"},
+		{"fec0::1", "site-local"},
+		{"2606:4700::1111", ""},
+
+		// Wrapped IPv4 is judged by what is inside.
+		{"64:ff9b::10.0.0.1", "private"},
+		{"64:ff9b::127.0.0.1", "loopback"},
+		{"64:ff9b::169.254.169.254", "link-local"},
+		{"64:ff9b::100.64.0.1", "Tailscale"},
+		{"64:ff9b::93.184.216.34", ""},
+		{"2002:a00:1::1", "private"},   // 10.0.0.1
+		{"2002:7f00:1::1", "loopback"}, // 127.0.0.1
+		{"2002:5db8:d822::1", ""},      // 93.184.216.34
+	}
+
+	p := PublicOnly()
+	for _, tc := range cases {
+		hostPort := net.JoinHostPort(tc.addr, "80")
+		for check, err := range map[string]error{
+			"Guard":            guard(t, p, "http://"+hostPort+"/"),
+			"CheckDialAddress": p.CheckDialAddress("tcp", hostPort, nil),
+		} {
+			if tc.want == "" {
+				if err != nil {
+					t.Errorf("%s(%s) = %v, want it allowed", check, tc.addr, err)
+				}
+				continue
+			}
+			var blocked ErrBlocked
+			if !errors.As(err, &blocked) || !strings.Contains(blocked.Reason, tc.want) {
+				t.Errorf("%s(%s) = %v, want a refusal mentioning %q", check, tc.addr, err, tc.want)
+			}
+		}
 	}
 }
 

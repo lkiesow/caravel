@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"syscall"
 	"time"
@@ -298,7 +299,65 @@ func guardIP(host string, ip net.IP) error {
 	case ip.IsInterfaceLocalMulticast(), ip.IsMulticast():
 		return ErrBlocked{Host: host, Reason: "it resolves to a multicast address"}
 	}
+
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return ErrBlocked{Host: host, Reason: "its address could not be read"}
+	}
+	addr = addr.Unmap()
+	for _, r := range specialRanges {
+		if r.prefix.Contains(addr) {
+			return ErrBlocked{Host: host, Reason: "it resolves to " + r.what}
+		}
+	}
+	// An IPv6 address that only wraps an IPv4 one leads wherever that one does.
+	if v4, ok := embeddedIPv4(addr); ok {
+		return guardIP(host, net.IP(v4.AsSlice()))
+	}
 	return nil
+}
+
+// specialRanges are the ranges that are not public addresses and that none of
+// the net.IP helpers above recognise. From the IANA special-purpose address
+// registries; the documentation ranges are left out, as they lead nowhere.
+var specialRanges = []struct {
+	prefix netip.Prefix
+	what   string
+}{
+	{netip.MustParsePrefix("0.0.0.0/8"), `an address on "this network"`},
+	// Carrier-grade NAT, and what Tailscale numbers its hosts from: on a
+	// tailnet these are private services.
+	{netip.MustParsePrefix("100.64.0.0/10"), "a shared address (carrier-grade NAT or Tailscale)"},
+	{netip.MustParsePrefix("192.0.0.0/24"), "a protocol-assignment address"},
+	{netip.MustParsePrefix("198.18.0.0/15"), "a benchmarking address"},
+	// Includes the broadcast address.
+	{netip.MustParsePrefix("240.0.0.0/4"), "a reserved address"},
+	// NAT64 with a prefix of the network's own choosing. Where the IPv4 address
+	// sits depends on that choice, so it cannot be checked the way
+	// embeddedIPv4 does and the whole range is refused.
+	{netip.MustParsePrefix("64:ff9b:1::/48"), "a local NAT64 address"},
+	// The predecessor of fc00::/7. Deprecated, but still routed where in use.
+	{netip.MustParsePrefix("fec0::/10"), "a site-local address"},
+}
+
+var (
+	nat64Prefix  = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFourNet = netip.MustParsePrefix("2002::/16")
+)
+
+// embeddedIPv4 returns the IPv4 address inside a NAT64 or 6to4 address.
+//
+// NAT64 must not be refused outright: on an IPv6-only network with DNS64, every
+// site that has no IPv6 of its own resolves into that range.
+func embeddedIPv4(addr netip.Addr) (netip.Addr, bool) {
+	b := addr.As16()
+	switch {
+	case nat64Prefix.Contains(addr):
+		return netip.AddrFrom4([4]byte(b[12:16])), true
+	case sixToFourNet.Contains(addr):
+		return netip.AddrFrom4([4]byte(b[2:6])), true
+	}
+	return netip.Addr{}, false
 }
 
 // isUniqueLocal covers IPv6 fc00::/7. net.IP.IsPrivate reports these too, so

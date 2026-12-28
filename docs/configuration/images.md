@@ -60,10 +60,11 @@ saved page is hotlinked.
 ## Only public addresses are fetched
 
 The server fetches an image by URL only from public addresses. A URL that leads
-to the machine itself or to a private network is refused, directly or through a
-redirect. Otherwise anyone who can add an image could use the server to look
-around the network it runs in. The error message does not say why an address
-could not be reached; the server's log does.
+to the machine itself, to a private network or to a Tailscale address
+(`100.64.0.0/10`) is refused, directly or through a redirect. Otherwise anyone
+who can add an image could use the server to look around the network it runs in.
+The error message does not say why an address could not be reached; the server's
+log does.
 
 Two consequences:
 

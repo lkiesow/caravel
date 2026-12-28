@@ -88,7 +88,7 @@ type adminCreateUserRequest struct {
 func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req adminCreateUserRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
@@ -158,7 +158,7 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 
 	var req adminUpdateUserRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	displayName := strings.TrimSpace(req.DisplayName)
@@ -252,7 +252,7 @@ func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request
 
 	var req adminPasswordRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if len(req.Password) < 8 {
@@ -352,7 +352,7 @@ type adminOpenSignupRequest struct {
 func (s *Server) handleAdminSetOpenSignup(w http.ResponseWriter, r *http.Request) {
 	var req adminOpenSignupRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if err := s.setOpenSignup(r.Context(), req.OpenSignup); err != nil {

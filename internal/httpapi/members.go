@@ -166,7 +166,7 @@ func (s *Server) handleAddMember(w http.ResponseWriter, r *http.Request) {
 
 	var req addMemberRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
@@ -229,7 +229,7 @@ func (s *Server) handleSetMemberRole(w http.ResponseWriter, r *http.Request) {
 
 	var req setMemberRoleRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	role := db.TripRole(req.Role)

@@ -265,7 +265,7 @@ func (s *Server) handleUpdateFileNote(w http.ResponseWriter, r *http.Request) {
 
 	var req fileNoteRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 
@@ -315,7 +315,7 @@ func (s *Server) handleSetFileVisibility(w http.ResponseWriter, r *http.Request)
 
 	var req fileVisibilityRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	visibility := db.FileVisibility(req.Visibility)

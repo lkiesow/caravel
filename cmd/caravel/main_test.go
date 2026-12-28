@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -163,5 +164,19 @@ func TestBlockedNetworksReachEveryFetcher(t *testing.T) {
 	}
 	if got := assistOptions(cfg, assist.Options{}).BlockedNetworks; !slices.Equal(got, networks) {
 		t.Errorf("assist BlockedNetworks = %v, want %v", got, networks)
+	}
+}
+
+func TestHTTPServerTimeouts(t *testing.T) {
+	srv := newHTTPServer(":0", http.NotFoundHandler())
+
+	if srv.ReadHeaderTimeout <= 0 {
+		t.Error("no ReadHeaderTimeout: a client that never finishes its headers is kept forever")
+	}
+	if srv.IdleTimeout <= 0 {
+		t.Error("no IdleTimeout: an unused connection is kept forever")
+	}
+	if srv.ReadTimeout != 0 || srv.WriteTimeout != 0 {
+		t.Error("ReadTimeout or WriteTimeout is set, which cuts off large uploads and the assistant's event stream")
 	}
 }

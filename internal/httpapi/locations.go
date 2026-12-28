@@ -366,7 +366,7 @@ func (s *Server) handleCreateLocation(w http.ResponseWriter, r *http.Request) {
 
 	var req locationRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if err := req.validate(); err != nil {
@@ -435,7 +435,7 @@ func (s *Server) handleUpdateLocation(w http.ResponseWriter, r *http.Request) {
 
 	var req locationRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if err := req.validate(); err != nil {
@@ -588,7 +588,7 @@ func (s *Server) handlePutLocationGeo(w http.ResponseWriter, r *http.Request) {
 
 	var req geoRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	// The same check the nested geo gets on location create/update: this
@@ -627,7 +627,7 @@ func (s *Server) handleCreateLocationLink(w http.ResponseWriter, r *http.Request
 
 	var req locationLinkRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "url is required")
+		writeBodyError(w, err, "url is required")
 		return
 	}
 	// The same check the nested-links path applies, for the same reason: this
@@ -676,7 +676,7 @@ func (s *Server) handleSetLocationImage(w http.ResponseWriter, r *http.Request) 
 
 	var req setPreviewImageRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 

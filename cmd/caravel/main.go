@@ -177,8 +177,27 @@ func main() {
 		// configured search backend can also search for images.
 		"image_search_web", webImageSearch(searcher),
 		"metrics", m != nil)
-	if err := http.ListenAndServe(":"+cfg.Port, server); err != nil {
+	if err := newHTTPServer(":"+cfg.Port, server).ListenAndServe(); err != nil {
 		fatal("server", err)
+	}
+}
+
+// newHTTPServer sets the connection timeouts, which http.ListenAndServe leaves
+// off: without them a client can hold a connection open forever.
+//
+// ReadTimeout and WriteTimeout are left out on purpose. Each is one fixed limit
+// for every request, so the first would cut off large uploads and the second
+// large downloads and the assistant's event stream. Slow request bodies are
+// handled in httpapi instead, see limitSlowBodies there.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		// Longer than the two minutes for which Caddy keeps an idle connection
+		// to its backend. The proxy should be the one to close it, or it may
+		// send a request just as the connection goes away.
+		IdleTimeout: 3 * time.Minute,
 	}
 }
 

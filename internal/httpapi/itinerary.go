@@ -149,7 +149,7 @@ func (s *Server) handleSetItineraryDayNotes(w http.ResponseWriter, r *http.Reque
 
 	var req setDayNotesRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 
@@ -196,7 +196,7 @@ func (s *Server) handleCreateItineraryEntry(w http.ResponseWriter, r *http.Reque
 
 	var req createItineraryEntryRequest
 	if err := readJSON(r, &req); err != nil || req.LocationID == "" {
-		writeError(w, http.StatusBadRequest, "location_id is required")
+		writeBodyError(w, err, "location_id is required")
 		return
 	}
 
@@ -261,7 +261,7 @@ func (s *Server) handleReorderItineraryEntries(w http.ResponseWriter, r *http.Re
 
 	var req reorderItineraryEntriesRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 
@@ -363,7 +363,7 @@ func (s *Server) handleMoveItineraryEntry(w http.ResponseWriter, r *http.Request
 
 	var req moveItineraryEntryRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if _, err := time.Parse("2006-01-02", req.ToDate); err != nil {

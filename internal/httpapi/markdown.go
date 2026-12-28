@@ -40,7 +40,7 @@ type markdownPreviewResponse struct {
 func (s *Server) handleMarkdownPreview(w http.ResponseWriter, r *http.Request) {
 	var req markdownPreviewRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if len(req.Markdown) > maxPreviewMarkdownBytes {

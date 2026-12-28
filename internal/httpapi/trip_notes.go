@@ -94,7 +94,7 @@ func (s *Server) handleSetTripNote(w http.ResponseWriter, r *http.Request) {
 	}
 	var req tripNoteRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if len(req.Body) > maxTripNoteBytes {

@@ -50,7 +50,7 @@ func (s *Server) handleCreateLocationsBatch(w http.ResponseWriter, r *http.Reque
 
 	var req locationBatchRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if len(req.Locations) == 0 {

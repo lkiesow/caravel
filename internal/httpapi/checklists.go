@@ -128,7 +128,7 @@ func (s *Server) handleCreateChecklist(w http.ResponseWriter, r *http.Request) {
 
 	var req checklistRequest
 	if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Title) == "" {
-		writeError(w, http.StatusBadRequest, "title is required")
+		writeBodyError(w, err, "title is required")
 		return
 	}
 	visibility := db.ChecklistVisibility(req.Visibility)
@@ -200,7 +200,7 @@ func (s *Server) handleDuplicateChecklist(w http.ResponseWriter, r *http.Request
 
 	var req duplicateChecklistRequest
 	if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Title) == "" {
-		writeError(w, http.StatusBadRequest, "title is required")
+		writeBodyError(w, err, "title is required")
 		return
 	}
 
@@ -315,7 +315,7 @@ func (s *Server) handleSetChecklistVisibility(w http.ResponseWriter, r *http.Req
 
 	var req checklistVisibilityRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	visibility := db.ChecklistVisibility(req.Visibility)
@@ -349,7 +349,7 @@ func (s *Server) handleRenameChecklist(w http.ResponseWriter, r *http.Request) {
 
 	var req checklistRequest
 	if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Title) == "" {
-		writeError(w, http.StatusBadRequest, "title is required")
+		writeBodyError(w, err, "title is required")
 		return
 	}
 	updated, err := s.Store.UpdateChecklistTitle(r.Context(), checklist.ID, checklist.TripID, strings.TrimSpace(req.Title))
@@ -392,7 +392,7 @@ func (s *Server) handleCreateChecklistItem(w http.ResponseWriter, r *http.Reques
 
 	var req checklistItemRequest
 	if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Text) == "" {
-		writeError(w, http.StatusBadRequest, "text is required")
+		writeBodyError(w, err, "text is required")
 		return
 	}
 
@@ -434,7 +434,7 @@ func (s *Server) handleSetChecklistItemChecked(w http.ResponseWriter, r *http.Re
 
 	var req checklistItemCheckedRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 
@@ -464,7 +464,7 @@ func (s *Server) handleUpdateChecklistItemText(w http.ResponseWriter, r *http.Re
 
 	var req checklistItemRequest
 	if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Text) == "" {
-		writeError(w, http.StatusBadRequest, "text is required")
+		writeBodyError(w, err, "text is required")
 		return
 	}
 	item, err := s.Store.UpdateChecklistItemText(r.Context(), chi.URLParam(r, "itemId"), checklist.ID, strings.TrimSpace(req.Text))

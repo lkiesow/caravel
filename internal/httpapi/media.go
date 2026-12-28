@@ -257,7 +257,7 @@ func (s *Server) handleCreateMediaURL(w http.ResponseWriter, r *http.Request) {
 
 	var req mediaURLRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 

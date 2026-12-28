@@ -118,7 +118,7 @@ func (s *Server) handleSetTripCurrencies(w http.ResponseWriter, r *http.Request)
 
 	var req tripCurrenciesRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if err := req.validate(); err != nil {

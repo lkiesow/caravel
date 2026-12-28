@@ -260,7 +260,7 @@ func (s *Server) handleAssistLocation(w http.ResponseWriter, r *http.Request) {
 
 	var req assistLocationRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 
@@ -314,7 +314,7 @@ func (s *Server) handleAssistSuggest(w http.ResponseWriter, r *http.Request) {
 
 	var req assistSuggestRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 

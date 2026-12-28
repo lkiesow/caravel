@@ -226,7 +226,7 @@ func (s *Server) handleCreateTrip(w http.ResponseWriter, r *http.Request) {
 
 	var req tripRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if err := req.validate(); err != nil {
@@ -259,7 +259,7 @@ func (s *Server) handleUpdateTrip(w http.ResponseWriter, r *http.Request) {
 
 	var req tripRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if err := req.validate(); err != nil {
@@ -317,7 +317,7 @@ func (s *Server) handleSetTripPreviewImage(w http.ResponseWriter, r *http.Reques
 
 	var req setPreviewImageRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 

@@ -553,7 +553,7 @@ func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 
 	var req expenseRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if err := req.validate(); err != nil {
@@ -618,7 +618,7 @@ func (s *Server) handleUpdateExpense(w http.ResponseWriter, r *http.Request) {
 
 	var req expenseRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeBodyError(w, err, "invalid request body")
 		return
 	}
 	if err := req.validate(); err != nil {

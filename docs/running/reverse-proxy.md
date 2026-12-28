@@ -112,6 +112,23 @@ proxy with a smaller body limit will reject the upload first, and the error the
 user sees will be the proxy's rather than a useful one. nginx defaults to 1 MB,
 which is the common surprise.
 
+Every other request is limited to 1 MB, and a larger one is answered with 413.
+
+## Slow and idle connections
+
+Caravel closes connections that do nothing useful:
+
+- A client has 10 seconds to send the request headers.
+- A request body has to keep arriving. It gets 30 seconds, plus one second for
+  every kilobyte received, so a large upload over a slow connection still works
+  but a stalled one is closed.
+- An unused keep-alive connection is closed after 3 minutes. If you raise the
+  time your proxy keeps idle connections to Caravel, stay below that, or it may
+  occasionally reuse one that has just been closed.
+
+Caravel does not limit how many connections one address may open. If your
+instance is reachable from the internet, set such a limit in the proxy.
+
 ## Headers Caravel sets, and two it does not
 
 Every response carries:

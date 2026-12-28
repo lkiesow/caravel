@@ -110,7 +110,10 @@ type Server struct {
 	// MetricsToken is the bearer token GET /metrics demands. See handleMetrics.
 	Metrics      *metrics.Metrics
 	MetricsToken string
-	router       chi.Router
+	// bodyGrace is defaultBodyGrace, except in tests that cannot wait that
+	// long. See limitSlowBodies.
+	bodyGrace time.Duration
+	router    chi.Router
 }
 
 // Options are NewServer's dependencies and settings.
@@ -227,6 +230,7 @@ func NewServer(opts Options) *Server {
 		MapStyle:           opts.MapStyle.withDefaults(),
 		Metrics:            opts.Metrics,
 		MetricsToken:       opts.MetricsToken,
+		bodyGrace:          defaultBodyGrace,
 	}
 	// Hashing the asset tree is skipped in dev: the files change under the
 	// running process, so a startup snapshot of their hashes would be wrong
@@ -293,6 +297,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) buildRouter() chi.Router {
 	r := chi.NewRouter()
+	// Outermost, which it relies on.
+	r.Use(s.limitSlowBodies)
 	r.Use(middleware.Logger)
 	// Outside Recoverer, so a panic is counted as the 500 it is answered with.
 	r.Use(s.Metrics.Middleware)

@@ -64,6 +64,39 @@ func (q *Queries) CreateMediaAsset(ctx context.Context, arg CreateMediaAssetPara
 	return i, err
 }
 
+const deleteUnusedMediaAsset = `-- name: DeleteUnusedMediaAsset :many
+DELETE FROM media_assets
+WHERE media_assets.id = ?1
+  AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.image_id = media_assets.id)
+  AND NOT EXISTS (SELECT 1 FROM trips t WHERE t.preview_image_id = media_assets.id)
+RETURNING storage_path
+`
+
+// Removes an image unless a location or a trip cover still shows it. The
+// trips column has no foreign key, so nothing else would protect the cover.
+func (q *Queries) DeleteUnusedMediaAsset(ctx context.Context, id string) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, deleteUnusedMediaAsset, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []sql.NullString
+	for rows.Next() {
+		var storage_path sql.NullString
+		if err := rows.Scan(&storage_path); err != nil {
+			return nil, err
+		}
+		items = append(items, storage_path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getMediaAssetByID = `-- name: GetMediaAssetByID :one
 SELECT id, trip_id, kind, storage_path, external_url, content_type, width, height, created_at, source_url, credit, license FROM media_assets WHERE id = ?1
 `

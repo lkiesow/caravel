@@ -320,7 +320,7 @@ func (s *Server) handleRemoveMember(w http.ResponseWriter, r *http.Request) {
 		// Best-effort, like every other blob delete in the app: the row is
 		// gone, and a leaked blob is a disk-space problem rather than a
 		// correctness one.
-		_ = s.Blob.Delete(r.Context(), f.StoragePath)
+		s.deleteBlobs(r.Context(), f.StoragePath)
 	}
 
 	// Same for their personal checklists. Their trip-visible and shared lists

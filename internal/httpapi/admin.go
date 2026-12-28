@@ -309,7 +309,30 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	deleted, err := s.Store.DeleteUser(r.Context(), target.ID)
+	var paths []string
+	var deleted bool
+	err = s.Store.WithTx(r.Context(), func(store db.Store) error {
+		if err := store.LockAllTrips(r.Context()); err != nil {
+			return err
+		}
+		// Their personal files and lists go with the account, as they do when
+		// somebody leaves a trip (see handleRemoveMember): nobody else could
+		// ever see them. What they shared with other people's trips stays.
+		personal, err := store.DeletePersonalFilesByUser(r.Context(), target.ID)
+		if err != nil {
+			return err
+		}
+		if err := store.DeletePersonalChecklistsByUser(r.Context(), target.ID); err != nil {
+			return err
+		}
+		owned, err := store.ListOwnedTripsStoragePaths(r.Context(), target.ID)
+		if err != nil {
+			return err
+		}
+		paths = append(personal, owned...)
+		deleted, err = store.DeleteUser(r.Context(), target.ID)
+		return err
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not delete user")
 		return
@@ -318,6 +341,7 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "user not found")
 		return
 	}
+	s.deleteBlobs(r.Context(), paths...)
 	w.WriteHeader(http.StatusNoContent)
 }
 

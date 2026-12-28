@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	sqlitegen "caravel/internal/db/sqlc/sqlite/gen"
@@ -345,6 +346,15 @@ func (s *sqliteStore) UpdateTrip(ctx context.Context, p UpdateTripParams) (Trip,
 	return sqliteTripToDomain(row), nil
 }
 
+// WithTx's BEGIN IMMEDIATE already holds the write lock; see db.openSQLite.
+func (s *sqliteStore) LockTrip(ctx context.Context, id string) error {
+	return nil
+}
+
+func (s *sqliteStore) LockAllTrips(ctx context.Context) error {
+	return nil
+}
+
 func (s *sqliteStore) DeleteTrip(ctx context.Context, id, ownerID string) (bool, error) {
 	n, err := s.q.DeleteTrip(ctx, sqlitegen.DeleteTripParams{ID: id, OwnerID: ownerID})
 	if err != nil {
@@ -646,6 +656,20 @@ func (s *sqliteStore) GetMediaAssetByID(ctx context.Context, id string) (MediaAs
 		return MediaAsset{}, mapNotFound(err)
 	}
 	return sqliteMediaAssetToDomain(row), nil
+}
+
+func (s *sqliteStore) DeleteUnusedMediaAsset(ctx context.Context, id string) ([]string, error) {
+	rows, err := s.q.DeleteUnusedMediaAsset(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, path := range rows {
+		if path.Valid {
+			paths = append(paths, path.String)
+		}
+	}
+	return paths, nil
 }
 
 func sqliteMediaAssetToDomain(m sqlitegen.MediaAsset) MediaAsset {
@@ -1032,6 +1056,26 @@ func (s *sqliteStore) DeleteFile(ctx context.Context, id, tripID string) (bool, 
 	return n > 0, nil
 }
 
+func (s *sqliteStore) ListTripStoragePaths(ctx context.Context, tripID string) ([]string, error) {
+	return s.q.ListTripStoragePaths(ctx, tripID)
+}
+
+func (s *sqliteStore) ListLocationStoragePaths(ctx context.Context, locationID string) ([]string, error) {
+	return s.q.ListLocationStoragePaths(ctx, nullString(&locationID))
+}
+
+func (s *sqliteStore) ListOwnedTripsStoragePaths(ctx context.Context, ownerID string) ([]string, error) {
+	return s.q.ListOwnedTripsStoragePaths(ctx, ownerID)
+}
+
+func (s *sqliteStore) DeletePersonalFilesByUser(ctx context.Context, userID string) ([]string, error) {
+	return s.q.DeletePersonalFilesByUser(ctx, nullString(&userID))
+}
+
+func (s *sqliteStore) DeletePersonalChecklistsByUser(ctx context.Context, userID string) error {
+	return s.q.DeletePersonalChecklistsByUser(ctx, nullString(&userID))
+}
+
 func (s *sqliteStore) CreateChecklist(ctx context.Context, p CreateChecklistParams) (Checklist, error) {
 	row, err := s.q.CreateChecklist(ctx, sqlitegen.CreateChecklistParams{
 		ID:          p.ID,
@@ -1286,7 +1330,10 @@ func (s *sqliteStore) WithTx(ctx context.Context, fn func(Store) error) error {
 		_ = tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("%w: %w", ErrCommit, err)
+	}
+	return nil
 }
 
 func mapNotFound(err error) error {

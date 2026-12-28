@@ -62,3 +62,36 @@ DELETE FROM files WHERE id = sqlc.arg(id) AND trip_id = sqlc.arg(trip_id);
 -- name: ListPersonalFilesForUser :many
 SELECT * FROM files
 WHERE trip_id = sqlc.arg(trip_id) AND owner_user_id = sqlc.arg(user_id) AND visibility = 'personal';
+
+-- Deleting a trip, a location or a user removes rows by cascade, and the
+-- storage path is the only record of where the bytes are. The three queries
+-- below collect the paths first, in the same transaction as the delete. None of
+-- them filters by reading user: everything the delete takes has to be found,
+-- including the personal files of other members.
+-- name: ListTripStoragePaths :many
+SELECT f.storage_path FROM files f WHERE f.trip_id = sqlc.arg(trip_id)
+UNION ALL
+SELECT m.storage_path FROM media_assets m
+WHERE m.trip_id = sqlc.arg(trip_id) AND m.storage_path IS NOT NULL;
+
+-- name: ListLocationStoragePaths :many
+SELECT storage_path FROM files WHERE location_id = sqlc.arg(location_id);
+
+-- Everything on the trips a user owns. Their personal files on the trips of
+-- other people are not included, see DeletePersonalFilesByUser.
+-- name: ListOwnedTripsStoragePaths :many
+SELECT f.storage_path FROM files f
+JOIN trips t ON t.id = f.trip_id
+WHERE t.owner_id = sqlc.arg(owner_id)
+UNION ALL
+SELECT m.storage_path FROM media_assets m
+JOIN trips t ON t.id = m.trip_id
+WHERE t.owner_id = sqlc.arg(owner_id) AND m.storage_path IS NOT NULL;
+
+-- Every personal file of one user, on any trip, for the moment their account is
+-- deleted. Without this the owner is set to NULL and nobody can see the file
+-- or delete it.
+-- name: DeletePersonalFilesByUser :many
+DELETE FROM files
+WHERE owner_user_id = sqlc.arg(user_id) AND visibility = 'personal'
+RETURNING storage_path;

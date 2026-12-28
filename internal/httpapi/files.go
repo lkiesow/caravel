@@ -165,20 +165,31 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request, tripID strin
 	}
 	uploader, _ := auth.UserFromContext(r.Context())
 
-	row, err := s.Store.CreateFile(r.Context(), db.CreateFileParams{
-		ID:          id,
-		TripID:      tripID,
-		LocationID:  locationID,
-		Filename:    filename,
-		StoragePath: key,
-		ContentType: contentTypePtr,
-		SizeBytes:   size,
-		UploadedAt:  time.Now().UTC(),
-		Note:        notePtr,
-		Visibility:  visibility,
-		OwnerUserID: &uploader.ID,
+	var row db.File
+	err = s.Store.WithTx(r.Context(), func(store db.Store) error {
+		// Taken before the insert, whose foreign keys lock the location and the
+		// uploader first: that order could deadlock with deleting either.
+		if err := store.LockTrip(r.Context(), tripID); err != nil {
+			return err
+		}
+		var err error
+		row, err = store.CreateFile(r.Context(), db.CreateFileParams{
+			ID:          id,
+			TripID:      tripID,
+			LocationID:  locationID,
+			Filename:    filename,
+			StoragePath: key,
+			ContentType: contentTypePtr,
+			SizeBytes:   size,
+			UploadedAt:  time.Now().UTC(),
+			Note:        notePtr,
+			Visibility:  visibility,
+			OwnerUserID: &uploader.ID,
+		})
+		return err
 	})
 	if err != nil {
+		s.deleteUnsavedBlobs(r.Context(), err, key)
 		writeError(w, http.StatusInternalServerError, "could not save file")
 		return
 	}
@@ -339,7 +350,7 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "file not found")
 		return
 	}
-	_ = s.Blob.Delete(r.Context(), file.StoragePath)
+	s.deleteBlobs(r.Context(), file.StoragePath)
 	w.WriteHeader(http.StatusNoContent)
 }
 

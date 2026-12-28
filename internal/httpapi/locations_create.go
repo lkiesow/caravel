@@ -81,12 +81,8 @@ type pendingFile struct {
 // location/links/dates, the media asset, the image attachment and every file
 // row together.
 //
-// The one impurity is that a blob written in step two is orphaned if the
-// transaction in step three rolls back. That is the impurity the code already
-// had -- handleUploadMedia stores before CreateMediaAsset -- and it is
-// invisible to the user: nothing references it and no location exists. Doing
-// better would mean writing blobs inside the transaction, which cannot be
-// rolled back either because the blob store is a filesystem.
+// The blob store is a filesystem and cannot be rolled back, so the blobs of a
+// request that fails after step two are deleted by hand.
 func (s *Server) createLocationMultipart(w http.ResponseWriter, r *http.Request, trip db.Trip) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxLocationCreateBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
@@ -131,16 +127,29 @@ func (s *Server) createLocationMultipart(w http.ResponseWriter, r *http.Request,
 	}
 	files, status, err := s.stageFiles(r, trip.ID, locationID)
 	if err != nil {
+		s.deleteStaged(r.Context(), err, image, files)
 		writeError(w, status, err.Error())
 		return
 	}
 
 	location, err := s.createLocationTx(r.Context(), trip, locationID, req, image, files)
 	if err != nil {
+		s.deleteStaged(r.Context(), err, image, files)
 		writeError(w, http.StatusInternalServerError, "could not create location")
 		return
 	}
 	writeJSON(w, http.StatusCreated, s.buildLocationDetail(r, location))
+}
+
+// deleteStaged removes the blobs of a create that failed with err after storing
+// them.
+func (s *Server) deleteStaged(ctx context.Context, err error, image *pendingImage, files []pendingFile) {
+	if image != nil {
+		s.deleteUnsavedBlobs(ctx, err, image.key)
+	}
+	for _, f := range files {
+		s.deleteUnsavedBlobs(ctx, err, f.key)
+	}
 }
 
 // stageImage validates and stores the cover, if there is one. It returns a
@@ -222,7 +231,8 @@ func (s *Server) storeImage(ctx context.Context, tripID string, result imaging.R
 // stageFiles validates and stores the attachments. "file_note" and
 // "file_visibility" are positional: the nth value belongs to the nth file
 // part, which is how the browser sends them and the only ordering multipart
-// gives us.
+// gives us. On an error it returns the files stored so far, for the caller to
+// delete.
 func (s *Server) stageFiles(r *http.Request, tripID, locationID string) ([]pendingFile, int, error) {
 	if r.MultipartForm == nil {
 		return nil, 0, nil
@@ -237,12 +247,12 @@ func (s *Server) stageFiles(r *http.Request, tripID, locationID string) ([]pendi
 	staged := make([]pendingFile, 0, len(headers))
 	for i, header := range headers {
 		if header.Size > maxFileUploadBytes {
-			return nil, http.StatusRequestEntityTooLarge,
+			return staged, http.StatusRequestEntityTooLarge,
 				fmt.Errorf("file %q exceeds maximum size of %d bytes", header.Filename, maxFileUploadBytes)
 		}
 		pf, err := s.stageOneFile(r.Context(), tripID, locationID, header, at(notes, i), at(visibilities, i))
 		if err != nil {
-			return nil, http.StatusInternalServerError, err
+			return staged, http.StatusInternalServerError, err
 		}
 		staged = append(staged, pf)
 	}

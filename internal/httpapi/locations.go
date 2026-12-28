@@ -449,6 +449,12 @@ func (s *Server) handleUpdateLocation(w http.ResponseWriter, r *http.Request) {
 	}
 	var updated db.Location
 	err := s.Store.WithTx(r.Context(), func(store db.Store) error {
+		// First, because new dates can add itinerary days, whose foreign key
+		// needs the trip. Asking for it only then, with the location already
+		// locked, could deadlock with anything that locks the trip first.
+		if err := store.LockTrip(r.Context(), location.TripID); err != nil {
+			return err
+		}
 		saved, err := store.UpdateLocation(r.Context(), db.UpdateLocationParams{
 			ID:        location.ID,
 			TripID:    location.TripID,
@@ -479,10 +485,40 @@ func (s *Server) handleDeleteLocation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.Store.DeleteLocation(r.Context(), location.ID, location.TripID); err != nil {
+	var paths []string
+	err := s.Store.WithTx(r.Context(), func(store db.Store) error {
+		if err := store.LockTrip(r.Context(), location.TripID); err != nil {
+			return err
+		}
+		// Read again under the lock: its image may have changed since
+		// loadLocation.
+		location, err := store.GetLocationByID(r.Context(), location.ID)
+		if errors.Is(err, db.ErrNotFound) {
+			return nil // Somebody else deleted it first.
+		}
+		if err != nil {
+			return err
+		}
+		if paths, err = store.ListLocationStoragePaths(r.Context(), location.ID); err != nil {
+			return err
+		}
+		if _, err := store.DeleteLocation(r.Context(), location.ID, location.TripID); err != nil {
+			return err
+		}
+		if location.ImageID == nil {
+			return nil
+		}
+		// The image belongs to the trip, so the cascade does not take it. It
+		// goes too, unless another location or the trip cover still shows it.
+		image, err := store.DeleteUnusedMediaAsset(r.Context(), *location.ImageID)
+		paths = append(paths, image...)
+		return err
+	})
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not delete location")
 		return
 	}
+	s.deleteBlobs(r.Context(), paths...)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -644,27 +680,13 @@ func (s *Server) handleSetLocationImage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Same check as handleSetTripPreviewImage: the asset id arrives in the
-	// body, so the route authorized the *location*, not the asset. A nil id
-	// clears the image and names nothing to check.
-	if req.MediaAssetID != nil {
-		asset, err := s.Store.GetMediaAssetByID(r.Context(), *req.MediaAssetID)
-		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				writeError(w, http.StatusBadRequest, "media asset not found")
-			} else {
-				writeError(w, http.StatusInternalServerError, "could not load media asset")
-			}
-			return
-		}
-		if !s.requireSameTrip(w, asset.TripID, location.TripID, "media asset belongs to another trip") {
-			return
-		}
-	}
-
-	updated, err := s.Store.SetLocationImage(r.Context(), location.ID, location.TripID, req.MediaAssetID, time.Now().UTC())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not set image")
+	var updated db.Location
+	ok = s.attachImage(w, r, location.TripID, req.MediaAssetID, func(store db.Store) error {
+		var err error
+		updated, err = store.SetLocationImage(r.Context(), location.ID, location.TripID, req.MediaAssetID, time.Now().UTC())
+		return err
+	})
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.locationToResponse(r.Context(), updated))

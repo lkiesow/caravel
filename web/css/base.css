@@ -1368,6 +1368,24 @@ button {
   min-height: 100dvh;
 }
 
+/* Takes the boot loader's place when the app could not start, so it centres
+   the same way (pages/boot-error-page.js). */
+.boot-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 1rem;
+  text-align: center;
+}
+
+.boot-error p {
+  max-width: 32rem;
+}
+
 .loader {
   --loader-size: 2rem;
   position: relative;

@@ -2,6 +2,7 @@ import { initI18n, t, translatePage, setLocale } from "./i18n.js";
 import { eventBus } from "./eventbus.js";
 import { api } from "./api.js";
 import { renderLoginPage } from "./pages/login-page.js";
+import { renderBootErrorPage } from "./pages/boot-error-page.js";
 import { renderTripsPage } from "./pages/trips-page.js";
 import { renderTripDetailPage } from "./pages/trip-detail-page.js";
 import { renderTripEditorPage } from "./pages/trip-editor-page.js";
@@ -88,10 +89,12 @@ async function renderAuthenticated(user) {
 
   async function onLogout() {
     await api.post("/auth/logout");
-    // Before boot() replaces the page with the login form: the page that was
-    // open is gone too, and anything it still had running should hear so.
+    // Before the login form replaces the page: the page that was open is gone
+    // too, and anything it still had running should hear so.
     router.destroy();
-    boot();
+    // Not awaited: it resolves only after the next login, and the user menu
+    // stays busy for as long as this handler does.
+    showLogin();
   }
 
   renderUserMenu(app.querySelector(".user-menu-slot"), user, { onLogout });
@@ -113,19 +116,35 @@ async function renderAuthenticated(user) {
   router.render();
 }
 
-async function boot(mePromise) {
+async function showLogin() {
+  const user = await renderLoginPage(app);
+  setCurrentUser(user);
+  await renderAuthenticated(user);
+}
+
+// Only a 401 means "log in". Any other failure says nothing about the session,
+// so it gets an error page with a retry instead of a login form that would look
+// like a logout. The retry asks again rather than reloading the page, which
+// would lose the app altogether while the server cannot be reached.
+async function boot(mePromise = api.get("/auth/me")) {
   // Replaces index.html's static copy of the same loader with the translated
   // one, so the wait runs unbroken from first paint to the first route - the
   // ring does not restart, because the markup it swaps in is identical.
   renderLoading(app, { size: "lg" });
   try {
     const user = await mePromise;
+    // api.js returns null for a 200 that is not JSON, which is what a captive
+    // portal or a proxy's own page looks like from here.
+    if (!user) throw new Error("/auth/me returned no user");
     setCurrentUser(user);
     await renderAuthenticated(user);
-  } catch {
-    const user = await renderLoginPage(app);
-    setCurrentUser(user);
-    await renderAuthenticated(user);
+  } catch (err) {
+    if (err?.status === 401) {
+      await showLogin();
+      return;
+    }
+    console.error("startup failed", err);
+    renderBootErrorPage(app, { onRetry: () => boot() });
   }
 }
 

@@ -17,6 +17,7 @@ change when the defaults do not fit.
 | `CARAVEL_MAP_STYLE_URL` | the bundled Liberty style | The vector map style the browser draws — see [Map style](map-style.md) |
 | `CARAVEL_MAP_STYLE_DARK_URL` | the bundled dark style | The same, for readers who chose a dark map |
 | `CARAVEL_TRUSTED_PROXIES` | the private ranges | Networks whose `X-Forwarded-For` is believed when attributing a request to a client address. A comma-separated list of CIDR ranges and addresses; `none` to trust nothing. Replaces the default rather than extending it — see [Behind a reverse proxy](../running/reverse-proxy.md) |
+| `CARAVEL_FETCH_ADDITIONAL_BLOCKED_NETWORKS` | *(unset)* | More networks the server must not fetch from on behalf of a user or a web page. A comma-separated list of CIDR ranges and addresses. Adds to the built-in list, which always applies — see [Blocked networks](#blocked-networks) |
 | `CARAVEL_BASE_URL` | *(unset)* | The public origin the instance is reached under, scheme and host, no path — for example `https://caravel.example`. Used only to build the absolute URLs in the social preview tags. Unset derives it from each request, which is right behind an ordinary reverse proxy; set it if something in front rewrites `Host` |
 | `CARAVEL_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` — see [Logging](#logging) |
 | `CARAVEL_LOG_FORMAT` | `text` | `text` or `json` |
@@ -53,6 +54,33 @@ An RPM installation has the same thing at `/etc/caravel/caravel.conf`, read by
 the systemd unit as an `EnvironmentFile` and marked `noreplace` so an upgrade
 does not overwrite it. A prebuilt binary under systemd wants an
 `EnvironmentFile` of its own, in the same format.
+
+## Blocked networks
+
+Some features make the server request an address that a user or a web page
+supplied: adding an image by URL, resolving a pasted Google Maps link, and the
+assistant reading web pages. These requests only go to public addresses, so that
+nobody can use them to reach your internal network. This is always refused:
+
+- the machine itself (`127.0.0.0/8`, `::1`)
+- private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`)
+- link-local addresses, which include cloud metadata services
+  (`169.254.0.0/16`, `fe80::/10`)
+- Tailscale and carrier-grade NAT (`100.64.0.0/10`)
+- multicast, reserved and other special-purpose ranges
+
+If machines on your network have public addresses but are not meant for everyone,
+as is common at universities, Caravel cannot tell. Name those networks yourself:
+
+```sh
+CARAVEL_FETCH_ADDITIONAL_BLOCKED_NETWORKS=203.0.113.0/24,2001:db8::/32
+```
+
+This adds to the list above. No setting removes anything from it. An entry that
+is not an address or a range stops the server at startup.
+
+Services you configure yourself, such as the language model, the geocoder or the
+search provider, are not affected and may be on an internal address.
 
 ## Logging
 

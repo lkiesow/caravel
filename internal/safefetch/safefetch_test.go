@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -278,5 +279,39 @@ func TestCallerCheckRedirectCannotReplaceTheGuard(t *testing.T) {
 	}
 	if called {
 		t.Error("the caller hook ran before the guard; it must not be able to pre-empt it")
+	}
+}
+
+func TestBlocking(t *testing.T) {
+	p := PublicOnly().Blocking([]netip.Prefix{
+		netip.MustParsePrefix("93.184.216.0/24"),
+		netip.MustParsePrefix("2606:4700::/32"),
+		netip.MustParsePrefix("::ffff:8.8.8.0/120"), // IPv4 in IPv6 notation
+	})
+	for addr, allowed := range map[string]bool{
+		"93.184.216.34":          false,
+		"::ffff:93.184.216.34":   false,
+		"64:ff9b::93.184.216.34": false, // the same host through NAT64
+		"93.184.217.1":           true,
+		"2606:4700::1111":        false,
+		"2606:4701::1":           true,
+		"8.8.8.8":                false,
+		"8.8.4.4":                true,
+		// It adds to the built-in ranges rather than replacing them.
+		"127.0.0.1":  false,
+		"10.0.0.1":   false,
+		"100.64.0.1": false,
+	} {
+		hostPort := net.JoinHostPort(addr, "80")
+		if err := guard(t, p, "http://"+hostPort+"/"); (err == nil) != allowed {
+			t.Errorf("Guard(%s) = %v, want allowed = %t", addr, err, allowed)
+		}
+		if err := p.CheckDialAddress("tcp", hostPort, nil); (err == nil) != allowed {
+			t.Errorf("CheckDialAddress(%s) = %v, want allowed = %t", addr, err, allowed)
+		}
+	}
+	// The policy it was derived from is unchanged.
+	if err := guard(t, PublicOnly(), "http://93.184.216.34/"); err != nil {
+		t.Errorf("Blocking changed the policy it was called on: %v", err)
 	}
 }

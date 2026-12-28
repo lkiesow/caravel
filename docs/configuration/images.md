@@ -64,7 +64,8 @@ to the machine itself, to a private network or to a Tailscale address
 (`100.64.0.0/10`) is refused, directly or through a redirect. Otherwise anyone
 who can add an image could use the server to look around the network it runs in.
 The error message does not say why an address could not be reached; the server's
-log does.
+log does. To block more networks, see [Blocked
+networks](server.md#blocked-networks).
 
 Two consequences:
 

@@ -122,8 +122,10 @@ type mapLinkResolver struct {
 // which the client uses as the location's title -- and Lat/Lng are the point
 // the link identifies. locale is the language to ask Google to name it in, or
 // empty for its default, which is English.
-func ResolveMapLink(ctx context.Context, rawURL, locale string) (Result, error) {
-	r := &mapLinkResolver{policy: safefetch.PublicOnly(), allowHost: isMapLinkHost}
+//
+// policy is where the requests may go, in addition to having to be Google's.
+func ResolveMapLink(ctx context.Context, policy safefetch.Policy, rawURL, locale string) (Result, error) {
+	r := &mapLinkResolver{policy: policy, allowHost: isMapLinkHost}
 	return r.resolve(ctx, rawURL, locale)
 }
 

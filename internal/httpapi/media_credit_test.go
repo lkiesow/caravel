@@ -49,7 +49,7 @@ func pngServer(t *testing.T) *httptest.Server {
 func serverAllowingImagesFrom(t *testing.T, img *httptest.Server) *testServer {
 	t.Helper()
 	return newTestServerWithOptions(t, func(o *Options) {
-		o.ImageFetchPolicy = safefetch.Allowing(img.Listener.Addr().String())
+		o.FetchPolicy = safefetch.Allowing(img.Listener.Addr().String())
 	})
 }
 

@@ -3,6 +3,7 @@ package config
 import (
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -513,6 +514,54 @@ func TestLoadTrustedProxies(t *testing.T) {
 					t.Fatal("Load accepted a bad value")
 				}
 				if !strings.Contains(err.Error(), "CARAVEL_TRUSTED_PROXIES") {
+					t.Errorf("error does not name the variable: %v", err)
+				}
+			})
+		}
+	})
+}
+
+func TestLoadFetchBlockedNetworks(t *testing.T) {
+	const key = "CARAVEL_FETCH_ADDITIONAL_BLOCKED_NETWORKS"
+
+	t.Run("unset adds nothing", func(t *testing.T) {
+		t.Setenv(key, "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(cfg.FetchBlockedNetworks) != 0 {
+			t.Errorf("FetchBlockedNetworks = %v, want empty", cfg.FetchBlockedNetworks)
+		}
+	})
+
+	t.Run("ranges and single addresses", func(t *testing.T) {
+		t.Setenv(key, "203.0.113.0/24, 2001:db8::/32,198.51.100.7")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		want := []netip.Prefix{
+			netip.MustParsePrefix("203.0.113.0/24"),
+			netip.MustParsePrefix("2001:db8::/32"),
+			netip.MustParsePrefix("198.51.100.7/32"),
+		}
+		if !slices.Equal(cfg.FetchBlockedNetworks, want) {
+			t.Errorf("FetchBlockedNetworks = %v, want %v", cfg.FetchBlockedNetworks, want)
+		}
+	})
+
+	// "none" is among them: it means something for CARAVEL_TRUSTED_PROXIES, and
+	// here it would suggest that the built-in ranges can be switched off.
+	t.Run("a bad value names its variable", func(t *testing.T) {
+		for _, value := range []string{"203.0.113.0/24, nonsense", "203.0.113.0/33", ",", "none"} {
+			t.Run(value, func(t *testing.T) {
+				t.Setenv(key, value)
+				_, err := Load()
+				if err == nil {
+					t.Fatal("Load accepted a bad value")
+				}
+				if !strings.Contains(err.Error(), key) {
 					t.Errorf("error does not name the variable: %v", err)
 				}
 			})

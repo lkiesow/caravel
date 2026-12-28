@@ -113,24 +113,10 @@ func main() {
 
 	// Nil when unconfigured, which is not an error: it means the operator did
 	// not turn the assistant on. See internal/assist.
-	assistant, err := assist.New(assist.Options{
-		LLMURL:   cfg.LLMURL,
-		LLMKey:   cfg.LLMKey,
-		LLMModel: cfg.LLMModel,
+	assistant, err := assist.New(assistOptions(cfg, assist.Options{
 		Searcher: searcher,
 		Geocoder: geocoder,
-		// The same endpoint the image picker uses, so an instance pinned to a
-		// mirror is pinned for both.
-		WikimediaURL: cfg.WikimediaURL,
-		Limits: assist.Limits{
-			RunDuration:   cfg.AssistTimeout,
-			AnswerTimeout: cfg.AssistAnswerTimeout,
-			MaxTurns:      cfg.AssistMaxTurns,
-			MaxToolCalls:  cfg.AssistMaxToolCalls,
-			MaxTokens:     cfg.AssistMaxTokens,
-			AnswerReserve: cfg.AssistAnswerReserve,
-		},
-	})
+	}))
 	if err != nil {
 		fatal("assist", err)
 	}
@@ -225,7 +211,7 @@ func serverOptions(cfg config.Config, opts httpapi.Options) httpapi.Options {
 	// above defaults the same way, which is what makes the two agree.
 	opts.AssistRateLimit = cfg.AssistRateLimit
 	opts.AssistMaxConcurrent = cfg.AssistMaxConcurrent
-	opts.ImageFetchPolicy = imageFetchPolicy(cfg)
+	opts.FetchPolicy = fetchPolicy(cfg)
 	opts.MapStyle = httpapi.MapStyleSettings{
 		URL:     cfg.MapStyleURL,
 		DarkURL: cfg.MapStyleDarkURL,
@@ -233,11 +219,33 @@ func serverOptions(cfg config.Config, opts httpapi.Options) httpapi.Options {
 	return opts
 }
 
-// imageFetchPolicy is where the server may fetch an image from by URL: public
-// addresses only, plus the fixture hosts of whichever stubs are in use. Those
-// serve their pictures from loopback, and without the exception the UI suite
-// could never see an image being saved.
-func imageFetchPolicy(cfg config.Config) safefetch.Policy {
+// assistOptions fills in everything the assistant takes from configuration. A
+// function for the same reason serverOptions is one: to be testable.
+func assistOptions(cfg config.Config, opts assist.Options) assist.Options {
+	opts.LLMURL = cfg.LLMURL
+	opts.LLMKey = cfg.LLMKey
+	opts.LLMModel = cfg.LLMModel
+	// The same endpoint the image picker uses, so an instance pinned to a
+	// mirror is pinned for both.
+	opts.WikimediaURL = cfg.WikimediaURL
+	opts.BlockedNetworks = cfg.FetchBlockedNetworks
+	opts.Limits = assist.Limits{
+		RunDuration:   cfg.AssistTimeout,
+		AnswerTimeout: cfg.AssistAnswerTimeout,
+		MaxTurns:      cfg.AssistMaxTurns,
+		MaxToolCalls:  cfg.AssistMaxToolCalls,
+		MaxTokens:     cfg.AssistMaxTokens,
+		AnswerReserve: cfg.AssistAnswerReserve,
+	}
+	return opts
+}
+
+// fetchPolicy is where the server may go for a URL that a user or a web page
+// supplied: public addresses only, minus the networks the operator blocked,
+// plus the fixture hosts of whichever stubs are in use. Those serve their
+// pictures from loopback, and without the exception the UI suite could never
+// see an image being saved.
+func fetchPolicy(cfg config.Config) safefetch.Policy {
 	var fixtures []string
 	if cfg.LLMURL == config.LLMStub {
 		fixtures = append(fixtures, assist.StubAddr())
@@ -246,7 +254,7 @@ func imageFetchPolicy(cfg config.Config) safefetch.Policy {
 	if strings.TrimSpace(cfg.WikimediaURL) == wikimedia.StubURL || cfg.SearchProvider == "stub" {
 		fixtures = append(fixtures, wikimedia.StubAddr())
 	}
-	return safefetch.Allowing(fixtures...)
+	return safefetch.Allowing(fixtures...).Blocking(cfg.FetchBlockedNetworks)
 }
 
 // webImageSearch names the backend behind the web half of the image picker,

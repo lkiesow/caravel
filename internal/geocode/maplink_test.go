@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -122,7 +123,7 @@ func TestResolveMapLinkReadsAFullURLWithoutAnyRequest(t *testing.T) {
 			// request for any of these, it would have to reach the real
 			// google.com to succeed, and the assertions below would be the
 			// least of it.
-			got, err := ResolveMapLink(context.Background(), tc.url, "")
+			got, err := ResolveMapLink(context.Background(), safefetch.PublicOnly(), tc.url, "")
 			if err != nil {
 				t.Fatalf("ResolveMapLink: %v", err)
 			}
@@ -139,7 +140,7 @@ func TestResolveMapLinkReadsAFullURLWithoutAnyRequest(t *testing.T) {
 // The place marker wins over the viewport: pan the map away from a pin and /@
 // follows the screen while !3d stays on the place you clicked.
 func TestResolveMapLinkPrefersTheMarkerOverTheViewport(t *testing.T) {
-	got, err := ResolveMapLink(context.Background(),
+	got, err := ResolveMapLink(context.Background(), safefetch.PublicOnly(),
 		"https://www.google.com/maps/place/Somewhere/@10.0,10.0,17z/data=!4m6!3m5!8m2!3d64.1418!4d-21.9266", "")
 	if err != nil {
 		t.Fatalf("ResolveMapLink: %v", err)
@@ -161,7 +162,7 @@ func TestResolveMapLinkRefusesWhatItWillNotFollow(t *testing.T) {
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := ResolveMapLink(context.Background(), raw, "")
+			_, err := ResolveMapLink(context.Background(), safefetch.PublicOnly(), raw, "")
 			if !errors.Is(err, ErrNotAMapLink) {
 				t.Errorf("err = %v, want ErrNotAMapLink", err)
 			}
@@ -284,6 +285,19 @@ func TestResolveMapLinkStillRefusesPrivateAddresses(t *testing.T) {
 	var blocked safefetch.ErrBlocked
 	if !errors.As(err, &blocked) {
 		t.Errorf("err = %v (%T), want safefetch.ErrBlocked -- the address guard is not the host allowlist", err, err)
+	}
+}
+
+// A network the operator added is refused here like everywhere else.
+func TestResolveMapLinkRefusesABlockedNetwork(t *testing.T) {
+	r := &mapLinkResolver{
+		policy:    safefetch.PublicOnly().Blocking([]netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}),
+		allowHost: func(string) bool { return true },
+	}
+	_, err := r.resolve(context.Background(), "http://203.0.113.7/abc", "")
+	var blocked safefetch.ErrBlocked
+	if !errors.As(err, &blocked) {
+		t.Errorf("err = %v (%T), want safefetch.ErrBlocked", err, err)
 	}
 }
 

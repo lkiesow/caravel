@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -458,5 +459,24 @@ func TestFetchResolvesTheHeadlineImageAgainstThePage(t *testing.T) {
 				t.Errorf("Image = %q, want %q", got.Image, tc.want)
 			}
 		})
+	}
+}
+
+// Through New, because that is where the setting could quietly fail to arrive.
+func TestNewPassesBlockedNetworksToTheFetcher(t *testing.T) {
+	for _, llm := range []string{"https://llm.example", LLMStub} {
+		assistant, err := New(Options{
+			LLMURL:          llm,
+			LLMModel:        "test",
+			BlockedNetworks: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")},
+		})
+		if err != nil {
+			t.Fatalf("New(%s): %v", llm, err)
+		}
+		_, err = assistant.(*Agent).fetcher.Fetch(context.Background(), "http://203.0.113.7/")
+		var blocked safefetch.ErrBlocked
+		if !errors.As(err, &blocked) {
+			t.Errorf("%s: err = %v (%T), want safefetch.ErrBlocked", llm, err, err)
+		}
 	}
 }

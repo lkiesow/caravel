@@ -120,6 +120,12 @@ type Config struct {
 	// DefaultTrustedProxies for what the default is and why.
 	TrustedProxies []netip.Prefix // CARAVEL_TRUSTED_PROXIES
 
+	// FetchBlockedNetworks are networks the server must not fetch from on
+	// behalf of a user or a web page, in addition to those internal/safefetch
+	// always refuses. Unlike TrustedProxies it cannot replace the built-in set:
+	// a setting that could would let a typo open the loopback interface.
+	FetchBlockedNetworks []netip.Prefix // CARAVEL_FETCH_ADDITIONAL_BLOCKED_NETWORKS
+
 	// BaseURL pins the origin the instance is reached under, scheme and host,
 	// with no trailing slash. It exists for exactly one job: the social
 	// preview tags in the page shell need an absolute URL, and a server has no
@@ -266,6 +272,14 @@ func Load() (Config, error) {
 		errs = append(errs, err)
 	}
 	cfg.TrustedProxies = proxies
+
+	const blockedKey = "CARAVEL_FETCH_ADDITIONAL_BLOCKED_NETWORKS"
+	if raw := strings.TrimSpace(os.Getenv(blockedKey)); raw != "" {
+		cfg.FetchBlockedNetworks, err = parsePrefixList(blockedKey, raw)
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
 
 	level, err := parseLogLevel(os.Getenv("CARAVEL_LOG_LEVEL"))
 	if err != nil {
@@ -433,6 +447,17 @@ func getEnvPrefixList(key string, fallback []netip.Prefix) ([]netip.Prefix, erro
 	if strings.EqualFold(raw, TrustedProxiesNone) {
 		return nil, nil
 	}
+	out, err := parsePrefixList(key, raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w; use %q to trust none", err, TrustedProxiesNone)
+	}
+	return out, nil
+}
+
+// parsePrefixList parses a comma-separated list of CIDR prefixes and bare
+// addresses. A bare address becomes a single-host prefix. A list with nothing
+// in it is an error: the variable was set, so somebody meant something by it.
+func parsePrefixList(key, raw string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, field := range strings.Split(raw, ",") {
 		field = strings.TrimSpace(field)
@@ -450,7 +475,7 @@ func getEnvPrefixList(key string, fallback []netip.Prefix) ([]netip.Prefix, erro
 		out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("invalid %s %q: no addresses or ranges in it; use %q to trust none", key, raw, TrustedProxiesNone)
+		return nil, fmt.Errorf("invalid %s %q: no addresses or ranges in it", key, raw)
 	}
 	return out, nil
 }

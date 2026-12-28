@@ -3,6 +3,7 @@ package main
 import (
 	"net/netip"
 	"net/url"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -112,7 +113,7 @@ func TestServerOptionsLeavesTheCollaboratorsAlone(t *testing.T) {
 
 // The image fetcher may reach a stub's fixture host only while that stub is in
 // use, and no other loopback address even then.
-func TestServerOptionsOpensTheImageFetcherToStubsOnly(t *testing.T) {
+func TestServerOptionsOpensFetchingToStubsOnly(t *testing.T) {
 	assistStub := "http://" + assist.StubAddr() + "/cover.png"
 	wikiStub := wikimedia.StubImageURL()
 	const other = "http://127.0.0.1:1/cover.png"
@@ -128,7 +129,7 @@ func TestServerOptionsOpensTheImageFetcherToStubsOnly(t *testing.T) {
 		{"search", config.Config{SearchProvider: "stub"}, []string{wikiStub}, []string{assistStub, other}},
 	}
 	for _, tc := range cases {
-		policy := serverOptions(tc.cfg, httpapi.Options{}).ImageFetchPolicy
+		policy := serverOptions(tc.cfg, httpapi.Options{}).FetchPolicy
 		check := func(target string, want bool) {
 			u, err := url.Parse(target)
 			if err != nil {
@@ -144,5 +145,23 @@ func TestServerOptionsOpensTheImageFetcherToStubsOnly(t *testing.T) {
 		for _, target := range tc.deny {
 			check(target, false)
 		}
+	}
+}
+
+// The setting has to reach both halves: the server fetches images and map
+// links, the assistant fetches pages.
+func TestBlockedNetworksReachEveryFetcher(t *testing.T) {
+	networks := []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}
+	cfg := config.Config{FetchBlockedNetworks: networks}
+
+	policy := serverOptions(cfg, httpapi.Options{}).FetchPolicy
+	if err := policy.Guard(&url.URL{Scheme: "http", Host: "203.0.113.7"}); err == nil {
+		t.Error("the server may fetch from a blocked network")
+	}
+	if err := policy.Guard(&url.URL{Scheme: "http", Host: "198.51.100.7"}); err != nil {
+		t.Errorf("an address outside the blocked network was refused: %v", err)
+	}
+	if got := assistOptions(cfg, assist.Options{}).BlockedNetworks; !slices.Equal(got, networks) {
+		t.Errorf("assist BlockedNetworks = %v, want %v", got, networks)
 	}
 }

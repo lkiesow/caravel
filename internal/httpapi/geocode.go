@@ -169,7 +169,7 @@ func (s *Server) handleResolveMapLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := geocode.ResolveMapLink(r.Context(), raw, requestLocale(r))
+	result, err := geocode.ResolveMapLink(r.Context(), s.fetchPolicy, raw, requestLocale(r))
 	if err != nil {
 		switch {
 		case errors.Is(err, geocode.ErrNotAMapLink):

@@ -91,8 +91,9 @@ type Server struct {
 	// one that is cannot (Ollama Cloud has no images endpoint).
 	ImageSearch websearch.ImageSearcher
 	// images fetches pictures from URLs that users and web pages supply. See
-	// Options.ImageFetchPolicy for where it may go.
-	images *imageFetcher
+	// Options.FetchPolicy for where it may go; map links use the same policy.
+	images      *imageFetcher
+	fetchPolicy safefetch.Policy
 	// assistSlots is a counting semaphore over in-flight assist runs; see
 	// DefaultAssistMaxConcurrent. A buffered channel rather than a mutex and
 	// a counter, so the non-blocking "is there room" question is one select.
@@ -140,10 +141,11 @@ type Options struct {
 	// Searcher is the configured web-search backend, shared with Assist. The
 	// image endpoint uses it only if it also implements websearch.ImageSearcher.
 	Searcher websearch.Searcher
-	// ImageFetchPolicy is where an image may be fetched from by URL. The zero
-	// value allows public addresses only, which is what a real instance gets;
-	// the exceptions are the stubs' loopback fixture hosts, and tests.
-	ImageFetchPolicy safefetch.Policy
+	// FetchPolicy is where the server may go for a URL it did not choose: an
+	// image added by URL, or a pasted map link. The zero value allows public
+	// addresses only. A real instance can only narrow that further; the
+	// exceptions are the stubs' loopback fixture hosts, and tests.
+	FetchPolicy safefetch.Policy
 	// AssistRateLimit is runs per minute per client address. Zero takes
 	// defaultAssistRateLimit. This is the only thing bounding how *many* runs
 	// happen -- assist.Limits bounds what one run may spend -- so the
@@ -208,7 +210,8 @@ func NewServer(opts Options) *Server {
 		Geocoder:       opts.Geocoder,
 		Assist:         opts.Assist,
 		Wikimedia:      opts.Wikimedia,
-		images:         newImageFetcher(opts.ImageFetchPolicy),
+		images:         newImageFetcher(opts.FetchPolicy),
+		fetchPolicy:    opts.FetchPolicy,
 		// 20/minute/IP. Higher than login's 10 because a search is a normal,
 		// repeated action rather than a credential attempt, and still far
 		// under what would embarrass us upstream.

@@ -62,9 +62,11 @@ package assist
 import (
 	"context"
 	"log/slog"
+	"net/netip"
 
 	"caravel/internal/buildinfo"
 	"caravel/internal/geocode"
+	"caravel/internal/safefetch"
 	"caravel/internal/websearch"
 	"caravel/internal/wikimedia"
 )
@@ -126,6 +128,10 @@ type Options struct {
 	// cover-image fallback is Wikipedia rather than a paid image search.
 	WikimediaURL string
 
+	// BlockedNetworks are networks the page fetcher must refuse besides the
+	// ones that are never public. See safefetch.Policy.Blocking.
+	BlockedNetworks []netip.Prefix
+
 	// Logger receives the run trace. Nil means slog.Default, which is what the
 	// server passes -- the field exists for tests, which need to read the
 	// records back rather than watch them go to stderr.
@@ -153,13 +159,15 @@ func New(opts Options) (Assistant, error) {
 	// so the fetcher it is paired with has to be allowed to reach exactly that
 	// one address -- and nothing else, including every other loopback address.
 	// See stub_fixture.go for what this buys and what it costs.
-	fetcher := newPageFetcher()
+	policy := safefetch.PublicOnly()
 	if opts.LLMURL == LLMStub {
 		p = newStubProvider()
-		fetcher = newFetcherAllowing(startStubFixture().addr)
+		policy = safefetch.Allowing(startStubFixture().addr)
 	} else {
 		p = newHTTPProvider(opts.LLMURL, opts.LLMKey, opts.LLMModel)
 	}
+
+	fetcher := newFetcherWithPolicy(policy.Blocking(opts.BlockedNetworks))
 
 	search := opts.Searcher
 

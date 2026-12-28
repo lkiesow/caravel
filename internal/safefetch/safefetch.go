@@ -58,12 +58,13 @@ func (e ErrBlocked) Error() string {
 // addresses only -- so a caller that forgets to build one gets the safe
 // behaviour rather than an open fetcher.
 //
-// Both of its fields are exceptions rather than settings, and neither is
+// The first two fields are exceptions rather than settings, and neither is
 // reachable from configuration: there is no path from an operator's environment
-// to either of them.
+// to either of them. The third is, because it can only refuse more.
 type Policy struct {
 	allowPrivate bool
 	allowed      map[string]bool
+	blocked      []netip.Prefix
 }
 
 // PublicOnly is the policy every production caller uses.
@@ -88,6 +89,24 @@ func Allowing(addrs ...string) Policy {
 		}
 	}
 	return Policy{allowed: allowed}
+}
+
+// Blocking returns the policy with these networks refused as well, on top of
+// everything it refuses already. It is for addresses that are public by number
+// and internal in fact, which only the operator can know about.
+func (p Policy) Blocking(networks []netip.Prefix) Policy {
+	// A fresh slice, so two policies derived from one cannot share a tail.
+	blocked := append([]netip.Prefix(nil), p.blocked...)
+	for _, n := range networks {
+		// Addresses are unmapped before they are compared, so an IPv4 network
+		// written as IPv4-mapped IPv6 has to be too, or it never matches.
+		if n.Addr().Is4In6() && n.Bits() >= 96 {
+			n = netip.PrefixFrom(n.Addr().Unmap(), n.Bits()-96)
+		}
+		blocked = append(blocked, n)
+	}
+	p.blocked = blocked
+	return p
 }
 
 // AllowPrivateForTests switches the address check off wholesale.
@@ -122,7 +141,7 @@ func (p Policy) Guard(u *url.URL) error {
 	if p.allowPrivate || p.permits(u.Host) {
 		return nil
 	}
-	return guardURL(u)
+	return p.guardURL(u)
 }
 
 // Options tune the client this package builds. Everything here is about the
@@ -229,7 +248,7 @@ func (p Policy) CheckDialAddress(_, address string, _ syscall.RawConn) error {
 		// not classify is the only safe direction.
 		return ErrBlocked{Host: host, Reason: "the connect address could not be read as an IP"}
 	}
-	return guardIP(host, ip)
+	return p.guardIP(host, ip)
 }
 
 // guardScheme is the half of the policy that always applies, however the
@@ -249,7 +268,7 @@ func guardScheme(u *url.URL) error {
 // Scheme first, then the resolved addresses. Every A/AAAA record is checked,
 // not just the first: a name that resolves to one public and one private
 // address would otherwise pass here and dial either.
-func guardURL(u *url.URL) error {
+func (p Policy) guardURL(u *url.URL) error {
 	if err := guardScheme(u); err != nil {
 		return err
 	}
@@ -258,7 +277,7 @@ func guardURL(u *url.URL) error {
 	// A literal address needs no lookup, and must not get one: resolving it
 	// would be a no-op that only adds a failure mode.
 	if ip := net.ParseIP(host); ip != nil {
-		return guardIP(host, ip)
+		return p.guardIP(host, ip)
 	}
 
 	ips, err := net.LookupIP(host)
@@ -269,7 +288,7 @@ func guardURL(u *url.URL) error {
 		return ErrBlocked{Host: host, Reason: "the host resolved to no addresses"}
 	}
 	for _, ip := range ips {
-		if err := guardIP(host, ip); err != nil {
+		if err := p.guardIP(host, ip); err != nil {
 			return err
 		}
 	}
@@ -278,7 +297,7 @@ func guardURL(u *url.URL) error {
 
 // guardIP is the actual policy, in one place so the pre-flight check and the
 // dial-time check cannot disagree.
-func guardIP(host string, ip net.IP) error {
+func (p Policy) guardIP(host string, ip net.IP) error {
 	switch {
 	case ip.IsLoopback():
 		return ErrBlocked{Host: host, Reason: "it resolves to a loopback address"}
@@ -310,9 +329,14 @@ func guardIP(host string, ip net.IP) error {
 			return ErrBlocked{Host: host, Reason: "it resolves to " + r.what}
 		}
 	}
+	for _, n := range p.blocked {
+		if n.Contains(addr) {
+			return ErrBlocked{Host: host, Reason: "it resolves to an address in a blocked network"}
+		}
+	}
 	// An IPv6 address that only wraps an IPv4 one leads wherever that one does.
 	if v4, ok := embeddedIPv4(addr); ok {
-		return guardIP(host, net.IP(v4.AsSlice()))
+		return p.guardIP(host, net.IP(v4.AsSlice()))
 	}
 	return nil
 }

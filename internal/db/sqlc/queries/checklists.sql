@@ -64,3 +64,9 @@ RETURNING *;
 -- name: ListPersonalChecklistsForUser :many
 SELECT * FROM checklists
 WHERE trip_id = sqlc.arg(trip_id) AND owner_user_id = sqlc.arg(user_id) AND visibility = 'personal';
+
+-- Every personal list of one user, on any trip, for the moment their account is
+-- deleted. Same treatment as their personal files.
+-- name: DeletePersonalChecklistsByUser :exec
+DELETE FROM checklists
+WHERE owner_user_id = sqlc.arg(user_id) AND visibility = 'personal';

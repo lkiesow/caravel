@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	postgresgen "caravel/internal/db/sqlc/postgres/gen"
@@ -558,6 +559,23 @@ func (s *postgresStore) UpdateTrip(ctx context.Context, p UpdateTripParams) (Tri
 	return postgresTripToDomain(row), nil
 }
 
+// FOR UPDATE conflicts with the FOR KEY SHARE lock that the foreign-key check
+// of a new files or media_assets row takes on its trip, so an insert waits here
+// too. Raw SQL because the queries are shared with SQLite, which has no FOR
+// UPDATE.
+func (s *postgresStore) LockTrip(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `SELECT 1 FROM trips WHERE id = $1 FOR UPDATE`, id)
+	return err
+}
+
+// EXCLUSIVE is the weakest mode that conflicts with ROW SHARE, which both
+// LockTrip and the foreign-key check of any row referencing a trip take on the
+// table. Plain reads are not affected.
+func (s *postgresStore) LockAllTrips(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `LOCK TABLE trips IN EXCLUSIVE MODE`)
+	return err
+}
+
 func (s *postgresStore) DeleteTrip(ctx context.Context, id, ownerID string) (bool, error) {
 	n, err := s.q.DeleteTrip(ctx, postgresgen.DeleteTripParams{ID: id, OwnerID: ownerID})
 	if err != nil {
@@ -669,6 +687,20 @@ func (s *postgresStore) GetMediaAssetByID(ctx context.Context, id string) (Media
 		return MediaAsset{}, mapNotFound(err)
 	}
 	return postgresMediaAssetToDomain(row), nil
+}
+
+func (s *postgresStore) DeleteUnusedMediaAsset(ctx context.Context, id string) ([]string, error) {
+	rows, err := s.q.DeleteUnusedMediaAsset(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, path := range rows {
+		if path.Valid {
+			paths = append(paths, path.String)
+		}
+	}
+	return paths, nil
 }
 
 func postgresMediaAssetToDomain(m postgresgen.MediaAsset) MediaAsset {
@@ -1258,6 +1290,26 @@ func (s *postgresStore) DeleteFile(ctx context.Context, id, tripID string) (bool
 	return n > 0, nil
 }
 
+func (s *postgresStore) ListTripStoragePaths(ctx context.Context, tripID string) ([]string, error) {
+	return s.q.ListTripStoragePaths(ctx, tripID)
+}
+
+func (s *postgresStore) ListLocationStoragePaths(ctx context.Context, locationID string) ([]string, error) {
+	return s.q.ListLocationStoragePaths(ctx, nullString(&locationID))
+}
+
+func (s *postgresStore) ListOwnedTripsStoragePaths(ctx context.Context, ownerID string) ([]string, error) {
+	return s.q.ListOwnedTripsStoragePaths(ctx, ownerID)
+}
+
+func (s *postgresStore) DeletePersonalFilesByUser(ctx context.Context, userID string) ([]string, error) {
+	return s.q.DeletePersonalFilesByUser(ctx, nullString(&userID))
+}
+
+func (s *postgresStore) DeletePersonalChecklistsByUser(ctx context.Context, userID string) error {
+	return s.q.DeletePersonalChecklistsByUser(ctx, nullString(&userID))
+}
+
 func (s *postgresStore) CreateChecklist(ctx context.Context, p CreateChecklistParams) (Checklist, error) {
 	row, err := s.q.CreateChecklist(ctx, postgresgen.CreateChecklistParams{
 		ID:          p.ID,
@@ -1509,7 +1561,10 @@ func (s *postgresStore) WithTx(ctx context.Context, fn func(Store) error) error 
 		_ = tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("%w: %w", ErrCommit, err)
+	}
+	return nil
 }
 
 func postgresUserToDomain(u postgresgen.User) User {

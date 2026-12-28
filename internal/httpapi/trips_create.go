@@ -30,9 +30,8 @@ const maxTripCreateBytes = 60 << 20
 // a failure part-way left a trip with no cover, sometimes an orphan media
 // asset, and a dialog after the fact.
 //
-// The one impurity is the same one createLocationMultipart documents: a blob
-// written in step two is orphaned if the transaction in step three rolls back.
-// Nothing references it and no trip exists, so it is invisible to the user.
+// As in createLocationMultipart, the blob is deleted by hand if the transaction
+// fails.
 func (s *Server) createTripMultipart(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
 
@@ -78,6 +77,7 @@ func (s *Server) createTripMultipart(w http.ResponseWriter, r *http.Request) {
 
 	trip, err := s.createTripTx(r.Context(), tripID, user.ID, req, image)
 	if err != nil {
+		s.deleteStaged(r.Context(), err, image, nil)
 		writeError(w, http.StatusInternalServerError, "could not create trip")
 		return
 	}

@@ -13,6 +13,11 @@ import (
 // regardless of dialect (wraps sql.ErrNoRows so errors.Is(err, ErrNotFound) works).
 var ErrNotFound = errors.New("not found")
 
+// ErrCommit is wrapped by the error WithTx returns when the commit itself
+// fails. The outcome is then unknown: if the connection is lost, or the request
+// cancelled, while Postgres is committing, the changes may be in place anyway.
+var ErrCommit = errors.New("commit failed")
+
 type CreateUserParams struct {
 	ID          string
 	Username    string
@@ -298,6 +303,23 @@ type Store interface {
 	// each carrying their role on it and the owner's name.
 	ListTripsForUser(ctx context.Context, userID string) ([]TripForUser, error)
 	UpdateTrip(ctx context.Context, p UpdateTripParams) (Trip, error)
+	// LockTrip makes other transactions that lock the same trip, or that add
+	// something to it, wait until this one ends. Only meaningful inside
+	// WithTx, and before anything else in it: everything that takes this lock
+	// takes it first, so that two transactions cannot wait for each other. A
+	// trip that does not exist is not an error.
+	//
+	// Like LockUserCreation, a no-op on SQLite and needed on Postgres.
+	LockTrip(ctx context.Context, id string) error
+	// LockAllTrips is LockTrip for every trip there is or could be: until the
+	// transaction ends, no trip can be created, changed or deleted, and
+	// nothing can be added to one. Reading still works.
+	//
+	// For deleting a user, who can be referenced from any trip: by files,
+	// checklists, memberships, expenses and notes. Locking the right rows would
+	// mean keeping a list of all of those, and would still miss a trip that is
+	// created meanwhile.
+	LockAllTrips(ctx context.Context) error
 	// DeleteTrip reports whether a matching (id, ownerID) trip was deleted.
 	DeleteTrip(ctx context.Context, id, ownerID string) (bool, error)
 	// SetTripPreviewImage sets (or clears, if imageID is nil) a trip's preview
@@ -348,6 +370,10 @@ type Store interface {
 
 	CreateMediaAsset(ctx context.Context, p CreateMediaAssetParams) (MediaAsset, error)
 	GetMediaAssetByID(ctx context.Context, id string) (MediaAsset, error)
+	// DeleteUnusedMediaAsset removes an image that no location and no trip
+	// cover refers to, and returns its blob keys: none if it is still in use
+	// or has no stored file.
+	DeleteUnusedMediaAsset(ctx context.Context, id string) ([]string, error)
 
 	// ListMapLocations returns locations with coordinates and show_on_map=true.
 	ListMapLocations(ctx context.Context, tripID string) ([]MapLocation, error)
@@ -430,6 +456,16 @@ type Store interface {
 	// so the caller can delete each blob too.
 	ListPersonalFilesForUser(ctx context.Context, tripID, userID string) ([]File, error)
 	DeleteFile(ctx context.Context, id, tripID string) (bool, error)
+	// The List…StoragePaths methods return the blob keys of everything that
+	// deleting a trip, a location or a user's trips removes by cascade. Call
+	// them before the delete and inside the same WithTx: afterwards nothing
+	// records where the bytes are.
+	ListTripStoragePaths(ctx context.Context, tripID string) ([]string, error)
+	ListLocationStoragePaths(ctx context.Context, locationID string) ([]string, error)
+	ListOwnedTripsStoragePaths(ctx context.Context, ownerID string) ([]string, error)
+	// DeletePersonalFilesByUser removes a user's personal files on every trip
+	// and returns their blob keys, for when the account itself is deleted.
+	DeletePersonalFilesByUser(ctx context.Context, userID string) ([]string, error)
 
 	CreateChecklist(ctx context.Context, p CreateChecklistParams) (Checklist, error)
 	GetChecklistByID(ctx context.Context, id string) (Checklist, error)
@@ -444,6 +480,9 @@ type Store interface {
 	// being a member of a trip.
 	ListPersonalChecklistsForUser(ctx context.Context, tripID, userID string) ([]Checklist, error)
 	DeleteChecklist(ctx context.Context, id, tripID string) (bool, error)
+	// DeletePersonalChecklistsByUser removes a user's personal lists on every
+	// trip, for when the account itself is deleted.
+	DeletePersonalChecklistsByUser(ctx context.Context, userID string) error
 
 	CreateChecklistItem(ctx context.Context, p CreateChecklistItemParams) (ChecklistItem, error)
 	ListChecklistItemsByChecklist(ctx context.Context, checklistID string) ([]ChecklistItem, error)
@@ -506,6 +545,9 @@ type Store interface {
 
 	// WithTx runs fn with a Store bound to a single transaction, committing
 	// on success and rolling back if fn returns an error.
+	//
+	// An error that wraps ErrCommit came from the commit. Any other error means
+	// that nothing was written.
 	WithTx(ctx context.Context, fn func(Store) error) error
 }
 

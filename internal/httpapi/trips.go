@@ -321,27 +321,13 @@ func (s *Server) handleSetTripPreviewImage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// The asset id comes from the request body, so no route param authorized
-	// it: confirm it belongs to *this* trip before pointing the trip at it.
-	// A nil id clears the cover photo and names no asset to check.
-	if req.MediaAssetID != nil {
-		asset, err := s.Store.GetMediaAssetByID(r.Context(), *req.MediaAssetID)
-		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				writeError(w, http.StatusBadRequest, "media asset not found")
-			} else {
-				writeError(w, http.StatusInternalServerError, "could not load media asset")
-			}
-			return
-		}
-		if !s.requireSameTrip(w, asset.TripID, trip.ID, "media asset belongs to another trip") {
-			return
-		}
-	}
-
-	updated, err := s.Store.SetTripPreviewImage(r.Context(), trip.ID, req.MediaAssetID, time.Now().UTC())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not set preview image")
+	var updated db.Trip
+	ok = s.attachImage(w, r, trip.ID, req.MediaAssetID, func(store db.Store) error {
+		var err error
+		updated, err = store.SetTripPreviewImage(r.Context(), trip.ID, req.MediaAssetID, time.Now().UTC())
+		return err
+	})
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.tripToResponse(r.Context(), updated, role))
@@ -352,9 +338,26 @@ func (s *Server) handleDeleteTrip(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.Store.DeleteTrip(r.Context(), trip.ID, trip.OwnerID); err != nil {
+	var paths []string
+	err := s.Store.WithTx(r.Context(), func(store db.Store) error {
+		if err := store.LockTrip(r.Context(), trip.ID); err != nil {
+			return err
+		}
+		var err error
+		if paths, err = store.ListTripStoragePaths(r.Context(), trip.ID); err != nil {
+			return err
+		}
+		deleted, err := store.DeleteTrip(r.Context(), trip.ID, trip.OwnerID)
+		if !deleted {
+			// Ownership changed since loadTrip, so the trip still needs its files.
+			paths = nil
+		}
+		return err
+	})
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not delete trip")
 		return
 	}
+	s.deleteBlobs(r.Context(), paths...)
 	w.WriteHeader(http.StatusNoContent)
 }

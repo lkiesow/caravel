@@ -78,6 +78,38 @@ func (q *Queries) DeleteFile(ctx context.Context, arg DeleteFileParams) (int64, 
 	return result.RowsAffected()
 }
 
+const deletePersonalFilesByUser = `-- name: DeletePersonalFilesByUser :many
+DELETE FROM files
+WHERE owner_user_id = ?1 AND visibility = 'personal'
+RETURNING storage_path
+`
+
+// Every personal file of one user, on any trip, for the moment their account is
+// deleted. Without this the owner is set to NULL and nobody can see the file
+// or delete it.
+func (q *Queries) DeletePersonalFilesByUser(ctx context.Context, userID sql.NullString) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, deletePersonalFilesByUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var storage_path string
+		if err := rows.Scan(&storage_path); err != nil {
+			return nil, err
+		}
+		items = append(items, storage_path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getFileByID = `-- name: GetFileByID :one
 SELECT id, trip_id, location_id, filename, storage_path, content_type, size_bytes, uploaded_at, note, visibility, owner_user_id FROM files WHERE id = ?1
 `
@@ -138,6 +170,68 @@ func (q *Queries) ListLocationFiles(ctx context.Context, arg ListLocationFilesPa
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLocationStoragePaths = `-- name: ListLocationStoragePaths :many
+SELECT storage_path FROM files WHERE location_id = ?1
+`
+
+func (q *Queries) ListLocationStoragePaths(ctx context.Context, locationID sql.NullString) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listLocationStoragePaths, locationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var storage_path string
+		if err := rows.Scan(&storage_path); err != nil {
+			return nil, err
+		}
+		items = append(items, storage_path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOwnedTripsStoragePaths = `-- name: ListOwnedTripsStoragePaths :many
+SELECT f.storage_path FROM files f
+JOIN trips t ON t.id = f.trip_id
+WHERE t.owner_id = ?1
+UNION ALL
+SELECT m.storage_path FROM media_assets m
+JOIN trips t ON t.id = m.trip_id
+WHERE t.owner_id = ?1 AND m.storage_path IS NOT NULL
+`
+
+// Everything on the trips a user owns. Their personal files on the trips of
+// other people are not included, see DeletePersonalFilesByUser.
+func (q *Queries) ListOwnedTripsStoragePaths(ctx context.Context, ownerID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOwnedTripsStoragePaths, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var storage_path string
+		if err := rows.Scan(&storage_path); err != nil {
+			return nil, err
+		}
+		items = append(items, storage_path)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -266,6 +360,41 @@ func (q *Queries) ListTripFiles(ctx context.Context, arg ListTripFilesParams) ([
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTripStoragePaths = `-- name: ListTripStoragePaths :many
+SELECT f.storage_path FROM files f WHERE f.trip_id = ?1
+UNION ALL
+SELECT m.storage_path FROM media_assets m
+WHERE m.trip_id = ?1 AND m.storage_path IS NOT NULL
+`
+
+// Deleting a trip, a location or a user removes rows by cascade, and the
+// storage path is the only record of where the bytes are. The three queries
+// below collect the paths first, in the same transaction as the delete. None of
+// them filters by reading user: everything the delete takes has to be found,
+// including the personal files of other members.
+func (q *Queries) ListTripStoragePaths(ctx context.Context, tripID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listTripStoragePaths, tripID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var storage_path string
+		if err := rows.Scan(&storage_path); err != nil {
+			return nil, err
+		}
+		items = append(items, storage_path)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

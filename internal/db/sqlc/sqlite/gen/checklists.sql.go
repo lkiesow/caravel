@@ -119,6 +119,18 @@ func (q *Queries) DeleteChecklistItem(ctx context.Context, arg DeleteChecklistIt
 	return result.RowsAffected()
 }
 
+const deletePersonalChecklistsByUser = `-- name: DeletePersonalChecklistsByUser :exec
+DELETE FROM checklists
+WHERE owner_user_id = ?1 AND visibility = 'personal'
+`
+
+// Every personal list of one user, on any trip, for the moment their account is
+// deleted. Same treatment as their personal files.
+func (q *Queries) DeletePersonalChecklistsByUser(ctx context.Context, userID sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, deletePersonalChecklistsByUser, userID)
+	return err
+}
+
 const getChecklistByID = `-- name: GetChecklistByID :one
 SELECT id, trip_id, title, sort_order, created_at, visibility, owner_user_id FROM checklists WHERE id = ?1
 `

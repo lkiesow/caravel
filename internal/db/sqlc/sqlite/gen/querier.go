@@ -6,6 +6,7 @@ package sqlitegen
 
 import (
 	"context"
+	"database/sql"
 )
 
 type Querier interface {
@@ -68,6 +69,13 @@ type Querier interface {
 	// deletes and reinserts inside one transaction. Two people editing the same
 	// location then produce one set or the other, never a mixture.
 	DeleteLocationTagsByLocation(ctx context.Context, locationID string) error
+	// Every personal list of one user, on any trip, for the moment their account is
+	// deleted. Same treatment as their personal files.
+	DeletePersonalChecklistsByUser(ctx context.Context, userID sql.NullString) error
+	// Every personal file of one user, on any trip, for the moment their account is
+	// deleted. Without this the owner is set to NULL and nobody can see the file
+	// or delete it.
+	DeletePersonalFilesByUser(ctx context.Context, userID sql.NullString) ([]string, error)
 	DeleteSession(ctx context.Context, id string) error
 	DeleteSessionsByUserID(ctx context.Context, userID string) error
 	// Keeps its owner_id predicate where UpdateTrip and SetTripPreviewImage lost
@@ -85,6 +93,9 @@ type Querier interface {
 	// there is one representation of a trip with nothing written down. The tab
 	// reads that as fresh and opens in the editor.
 	DeleteTripNote(ctx context.Context, tripID string) (int64, error)
+	// Removes an image unless a location or a trip cover still shows it. The
+	// trips column has no foreign key, so nothing else would protect the cover.
+	DeleteUnusedMediaAsset(ctx context.Context, id string) ([]sql.NullString, error)
 	DeleteUser(ctx context.Context, id string) (int64, error)
 	// Instance-wide settings an admin changes at runtime. See migration 0008 for
 	// why this is a key/value table rather than one column per setting, and why the
@@ -183,6 +194,7 @@ type Querier interface {
 	ListLocationDatesByTrip(ctx context.Context, tripID string) ([]ListLocationDatesByTripRow, error)
 	ListLocationFiles(ctx context.Context, arg ListLocationFilesParams) ([]File, error)
 	ListLocationLinksByLocation(ctx context.Context, locationID string) ([]LocationLink, error)
+	ListLocationStoragePaths(ctx context.Context, locationID sql.NullString) ([]string, error)
 	ListLocationTagsByLocation(ctx context.Context, locationID string) ([]string, error)
 	// Every tag on a trip in one query, carrying the location each one belongs to.
 	// The locations list needs the tags of each of its rows, and asking per
@@ -215,6 +227,9 @@ type Querier interface {
 	// came out in whatever order the index scan gave, which on SQLite was sorted
 	// by category name and on Postgres is not promised at all.
 	ListMapLocationsByTrip(ctx context.Context, tripID string) ([]ListMapLocationsByTripRow, error)
+	// Everything on the trips a user owns. Their personal files on the trips of
+	// other people are not included, see DeletePersonalFilesByUser.
+	ListOwnedTripsStoragePaths(ctx context.Context, ownerID string) ([]string, error)
 	// Every personal list belonging to one user on one trip, for the moment they
 	// stop being a member. Same treatment as their personal files.
 	ListPersonalChecklistsForUser(ctx context.Context, arg ListPersonalChecklistsForUserParams) ([]Checklist, error)
@@ -243,6 +258,12 @@ type Querier interface {
 	// Joined to users because the members list is a list of people, not of ids,
 	// and rendering it otherwise would be an N+1 lookup per row.
 	ListTripMembers(ctx context.Context, tripID string) ([]ListTripMembersRow, error)
+	// Deleting a trip, a location or a user removes rows by cascade, and the
+	// storage path is the only record of where the bytes are. The three queries
+	// below collect the paths first, in the same transaction as the delete. None of
+	// them filters by reading user: everything the delete takes has to be found,
+	// including the personal files of other members.
+	ListTripStoragePaths(ctx context.Context, tripID string) ([]string, error)
 	// Every trip the user can reach, with their own role on each and the owner's
 	// name for the ones they don't own.
 	//

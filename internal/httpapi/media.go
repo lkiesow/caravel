@@ -111,6 +111,69 @@ func (s *Server) resolveImage(ctx context.Context, imageID *string) (*string, *i
 	return &url, credit
 }
 
+// saveMediaAsset creates the row of an image that has just been stored, and
+// removes the stored file if that fails. A transaction although it is a single
+// insert, because only WithTx tells a failed commit from a failed insert.
+func (s *Server) saveMediaAsset(ctx context.Context, p db.CreateMediaAssetParams) (db.MediaAsset, error) {
+	var asset db.MediaAsset
+	err := s.Store.WithTx(ctx, func(store db.Store) error {
+		var err error
+		asset, err = store.CreateMediaAsset(ctx, p)
+		return err
+	})
+	if err != nil {
+		s.deleteUnsavedBlobs(ctx, err, *p.StoragePath)
+	}
+	return asset, err
+}
+
+var (
+	errImageNotFound  = errors.New("media asset not found")
+	errImageWrongTrip = errors.New("media asset belongs to another trip")
+)
+
+// attachImage points a trip or one of its locations at an image, by calling set
+// in a transaction, and writes the error response if that fails.
+//
+// The asset id comes from the request body, so no route param authorized it:
+// it has to belong to *this* trip. A nil id clears the image and names no asset
+// to check.
+//
+// Check and write are one transaction, under the trip's lock, because deleting
+// a location deletes an image nothing uses (see handleDeleteLocation). In
+// between, that could remove the image that has just been checked.
+func (s *Server) attachImage(w http.ResponseWriter, r *http.Request, tripID string, assetID *string,
+	set func(store db.Store) error) bool {
+
+	err := s.Store.WithTx(r.Context(), func(store db.Store) error {
+		if err := store.LockTrip(r.Context(), tripID); err != nil {
+			return err
+		}
+		if assetID != nil {
+			asset, err := store.GetMediaAssetByID(r.Context(), *assetID)
+			if errors.Is(err, db.ErrNotFound) {
+				return errImageNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if asset.TripID != tripID {
+				return errImageWrongTrip
+			}
+		}
+		return set(store)
+	})
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, errImageNotFound), errors.Is(err, errImageWrongTrip):
+		writeError(w, http.StatusBadRequest, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "could not set image")
+	}
+	return false
+}
+
 // handleUploadMedia handles POST /api/trips/{tripId}/media (multipart, field "file").
 func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	trip, _, ok := s.loadTrip(w, r, db.RoleEditor)
@@ -145,7 +208,7 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	asset, err := s.Store.CreateMediaAsset(r.Context(), db.CreateMediaAssetParams{
+	asset, err := s.saveMediaAsset(r.Context(), db.CreateMediaAssetParams{
 		ID:          id,
 		TripID:      trip.ID,
 		Kind:        "upload",
@@ -234,7 +297,7 @@ func (s *Server) handleCreateMediaURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	asset, err := s.Store.CreateMediaAsset(r.Context(), db.CreateMediaAssetParams{
+	asset, err := s.saveMediaAsset(r.Context(), db.CreateMediaAssetParams{
 		ID:          id,
 		TripID:      trip.ID,
 		Kind:        "url",

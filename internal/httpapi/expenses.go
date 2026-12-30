@@ -126,6 +126,8 @@ type expenseListResponse struct {
 	// and the member list, all of which this handler has already loaded, so a
 	// separate route would re-read the same three things.
 	Balances balancesResponse `json:"balances"`
+	// A former sharer may not appear in the balances if the expense has no payer.
+	FormerSharers map[string]string `json:"former_sharers,omitempty"`
 }
 
 // expenseNamer resolves the ids in an expense row -- the payer, and the
@@ -363,10 +365,8 @@ func payerTotals(ctx context.Context, expenses []db.Expense, names *expenseNamer
 // resolveShares checks a requested share set against the trip and returns what
 // to store: nil for "everyone", which is stored as no rows at all.
 //
-// Writes the error response itself when an id names somebody who is not on the
-// trip. 400 rather than 403, for the same reason requireTripMember does: the
-// caller is authorized, the request is what is wrong.
-func (s *Server) resolveShares(w http.ResponseWriter, r *http.Request, trip db.Trip, requested []string) ([]string, bool) {
+// Only an edit can keep a former member, and only on an expense they shared.
+func (s *Server) resolveShares(w http.ResponseWriter, r *http.Request, trip db.Trip, requested []string, expenseID string) ([]string, bool) {
 	requested = dedupeIDs(requested)
 	if len(requested) == 0 {
 		return nil, true
@@ -377,8 +377,21 @@ func (s *Server) resolveShares(w http.ResponseWriter, r *http.Request, trip db.T
 		writeError(w, http.StatusInternalServerError, "could not check trip membership")
 		return nil, false
 	}
+	everyone := len(requested) == len(participants)
+	var previous []string
 	for _, id := range requested {
-		if !slices.Contains(participants, id) {
+		if slices.Contains(participants, id) {
+			continue
+		}
+		everyone = false
+		if expenseID != "" && previous == nil {
+			previous, err = s.Store.ListExpenseShareUsers(r.Context(), expenseID)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "could not load expense shares")
+				return nil, false
+			}
+		}
+		if !slices.Contains(previous, id) {
 			writeError(w, http.StatusBadRequest, "an expense cannot be shared with somebody who is not on this trip")
 			return nil, false
 		}
@@ -388,7 +401,7 @@ func (s *Server) resolveShares(w http.ResponseWriter, r *http.Request, trip db.T
 	// "everyone" when the trip gains a member. Otherwise saving an unrelated
 	// edit would silently pin an expense that was never pinned -- and the
 	// client has no way to tell it had happened.
-	if len(requested) == len(participants) {
+	if everyone {
 		return nil, true
 	}
 	return requested, true
@@ -477,13 +490,19 @@ func (s *Server) handleListExpenses(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not list expenses")
 		return
 	}
+	namer := s.newExpenseNamer()
+	formerSharers := map[string]string{}
 	byExpense := map[string][]string{}
 	for _, share := range shares {
+		if !slices.Contains(participants, share.UserID) {
+			if name := namer.name(r.Context(), &share.UserID); name != nil {
+				formerSharers[share.UserID] = *name
+			}
+		}
 		byExpense[share.ExpenseID] = append(byExpense[share.ExpenseID], share.UserID)
 	}
 
 	me, _ := auth.UserFromContext(r.Context())
-	namer := s.newExpenseNamer()
 	rows := make([]expenseResponse, len(expenses))
 	// The total is summed here rather than by the database, which cannot add
 	// two currencies together. Pushing the rate into SQL would put a second
@@ -504,9 +523,10 @@ func (s *Server) handleListExpenses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, expenseListResponse{
-		Currency:   trip.Currency,
-		TotalMinor: total,
-		Expenses:   rows,
+		Currency:      trip.Currency,
+		TotalMinor:    total,
+		Expenses:      rows,
+		FormerSharers: formerSharers,
 		// The same namer throughout, so the per-person rows and the balances
 		// cost no extra lookups: every payer was resolved building the rows
 		// above, and the balance names come from the same cache.
@@ -539,7 +559,7 @@ func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 	if !s.requireTripLocation(w, r, trip, req.LocationID) {
 		return
 	}
-	shareIDs, ok := s.resolveShares(w, r, trip, req.ShareUserIDs)
+	shareIDs, ok := s.resolveShares(w, r, trip, req.ShareUserIDs, "")
 	if !ok {
 		return
 	}
@@ -597,13 +617,14 @@ func (s *Server) handleUpdateExpense(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !s.requireTripMember(w, r, trip, req.PayerUserID) {
+	keepPayer := req.PayerUserID != nil && expense.PayerUserID != nil && *req.PayerUserID == *expense.PayerUserID
+	if !keepPayer && !s.requireTripMember(w, r, trip, req.PayerUserID) {
 		return
 	}
 	if !s.requireTripLocation(w, r, trip, req.LocationID) {
 		return
 	}
-	shareIDs, ok := s.resolveShares(w, r, trip, req.ShareUserIDs)
+	shareIDs, ok := s.resolveShares(w, r, trip, req.ShareUserIDs, expense.ID)
 	if !ok {
 		return
 	}

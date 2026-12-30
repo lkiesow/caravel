@@ -158,6 +158,56 @@ test.describe("expenses tab, end to end", () => {
     await expect(page.locator(".expenses__row")).toHaveCount(1);
   });
 
+  test("renaming an expense keeps the payer and split after someone leaves", async ({ page }) => {
+    const trip = `/api/trips/${tripId}`;
+    const ledger = async () => (await page.request.get(`${trip}/expenses`)).json();
+    const add = async (username) => {
+      const res = await page.request.post(`${trip}/members`, { data: { username, role: "editor" } });
+      expect(res.status()).toBe(201);
+      return (await res.json()).user_id;
+    };
+
+    // Keep the trip shared after the payer leaves so the form still has both controls.
+    const user = await page.request.post("/api/admin/users", {
+      data: { username: `ferry-${tripId}`, display_name: "Anna", password: crypto.randomUUID() },
+    });
+    expect(user.status()).toBe(201);
+    const guest = await user.json();
+    try {
+      const otherId = await add(OTHER_USER.username);
+      const guestId = await add(guest.username);
+      const created = await page.request.post(`${trip}/expenses`, {
+        data: {
+          title: "Ferry",
+          amount_minor: 6000,
+          spent_on: "2026-08-20",
+          payer_user_id: guestId,
+          share_user_ids: [guestId, otherId],
+        },
+      });
+      expect(created.status()).toBe(201);
+      expect((await page.request.delete(`${trip}/members/${guestId}`)).ok()).toBe(true);
+      const before = await ledger();
+
+      await page.goto(`/trips/${tripId}/expenses`);
+      await page.locator(".expenses__row-trigger").click();
+      await page.locator('button[data-value="edit"]').click();
+      const form = page.locator(".expenses__form");
+      await expect(form.locator('[name="payer"]')).toHaveValue(guestId);
+      await expect(form.getByRole("checkbox", { name: "Anna" })).toBeChecked();
+      await form.locator('[name="title"]').fill("Return ferry");
+      await form.locator('button[type="submit"]').click();
+      await expect(page.locator(".expenses__row-title")).toHaveText("Return ferry");
+
+      const after = await ledger();
+      expect(after.expenses[0].payer_user_id).toBe(guestId);
+      expect(after.expenses[0].share_user_ids.sort()).toEqual([guestId, otherId].sort());
+      expect(after.balances).toEqual(before.balances);
+    } finally {
+      await page.request.delete(`/api/admin/users/${guest.id}`);
+    }
+  });
+
   test("a shared trip shows who paid, a subset share, and a balance that follows from the rows", async ({ page, browser }) => {
     // A real second person on the trip, added the way the Members tab does it.
     const added = await page.request.post(`/api/trips/${tripId}/members`, {

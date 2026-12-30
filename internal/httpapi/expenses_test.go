@@ -720,6 +720,47 @@ func TestExpenseShareMustBeOnTheTrip(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsAnExpenseParticipantWhoLeft(t *testing.T) {
+	ts := newTestServer(t)
+	owner := ts.login("owner")
+	ts.login("bram")
+	ts.login("cleo")
+	tripID, ids := tripWithThree(t, ts, owner)
+
+	fields := `"amount_minor":6000,"spent_on":"2026-08-20","payer_user_id":"` + ids["bram"] +
+		`","share_user_ids":["` + ids["owner"] + `","` + ids["bram"] + `"]}`
+	id := ts.mustCreate(http.MethodPost, "/api/trips/"+tripID+"/expenses", owner,
+		`{"title":"Ferry",`+fields, http.StatusCreated)
+	if _, err := ts.Store.DeleteTripMember(context.Background(), tripID, ids["bram"]); err != nil {
+		t.Fatal(err)
+	}
+
+	// The split and the trip now have two people each, but not the same two.
+	path := "/api/expenses/" + id
+	w := ts.do(http.MethodPatch, path, owner, `{"title":"Return ferry",`+fields)
+	if w.Code != http.StatusOK {
+		t.Fatalf("edit title: %d %s", w.Code, w.Body.String())
+	}
+	got := ts.listExpenses(owner, tripID).Expenses[0]
+	if got.PayerUserID == nil || *got.PayerUserID != ids["bram"] ||
+		len(got.ShareUserIDs) != 2 || !slices.Contains(got.ShareUserIDs, ids["bram"]) {
+		t.Fatalf("after editing the title: %+v", got)
+	}
+
+	// Removing Bram is still possible. Once removed he cannot be added back.
+	w = ts.do(http.MethodPatch, path, owner,
+		`{"title":"Ferry","amount_minor":6000,"spent_on":"2026-08-20","payer_user_id":null,"share_user_ids":[]}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("clear payer and split: %d %s", w.Code, w.Body.String())
+	}
+	for _, field := range []string{`"payer_user_id":"` + ids["bram"] + `"`, `"share_user_ids":["` + ids["bram"] + `"]`} {
+		w = ts.do(http.MethodPatch, path, owner, `{"title":"Ferry","amount_minor":6000,"spent_on":"2026-08-20",`+field+`}`)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("adding back %s: got %d, want 400", field, w.Code)
+		}
+	}
+}
+
 // Updating replaces the whole set rather than adding to it: the request states
 // who the expense is for, so anybody it does not name is no longer among them.
 func TestUpdateReplacesTheShareSet(t *testing.T) {

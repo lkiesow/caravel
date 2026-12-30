@@ -300,6 +300,10 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
     return heading;
   }
 
+  function isEveryone(ids) {
+    return ids.length === members.length && members.every((m) => ids.includes(m.user_id));
+  }
+
   // The people an expense was shared with, as a readable list -- or null when
   // it was shared with the whole trip, which needs no explaining.
   //
@@ -314,13 +318,14 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
   // inside German copy.
   function subsetShareNames(expense) {
     const ids = expense.share_user_ids || [];
-    if (!members.length || ids.length >= members.length) return null;
+    if (!members.length || isEveryone(ids)) return null;
 
     const names = [];
     let unknown = 0;
     for (const id of ids) {
       const member = members.find((m) => m.user_id === id);
-      if (!member) unknown++;
+      if (data.former_sharers?.[id]) names.push(data.former_sharers[id]);
+      else if (!member) unknown++;
       else names.push(member.is_self ? t("expenses.shares.you") : member.display_name);
     }
     // Somebody in the share set who has since left the trip is not in the
@@ -501,6 +506,21 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
 
   function renderForm(card) {
     const isEditing = editing !== null;
+    // Keep the two lists separate. A former payer need not have shared the expense.
+    const payers = [...members];
+    const sharers = [...members];
+    const editingIDs = editing?.share_user_ids || [];
+    if (editing?.payer_user_id && !members.some((m) => m.user_id === editing.payer_user_id)) {
+      payers.push({
+        user_id: editing.payer_user_id,
+        display_name: editing.payer_display_name || t("expenses.shares.former"),
+      });
+    }
+    for (const id of editingIDs) {
+      if (!members.some((m) => m.user_id === id)) {
+        sharers.push({ user_id: id, display_name: data.former_sharers?.[id] || t("expenses.shares.former") });
+      }
+    }
     card.innerHTML = `
       <h2 data-i18n="${isEditing ? "expenses.editHeading" : "expenses.addHeading"}"></h2>
       <form class="entry-form expenses__form" novalidate>
@@ -553,7 +573,7 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
             ? `<label>
           <span data-i18n="expenses.form.payer"></span>
           <select name="payer">
-            ${members.map((m) => `<option value="${m.user_id}"></option>`).join("")}
+            ${payers.map((m) => `<option value="${m.user_id}"></option>`).join("")}
             <option value=""></option>
           </select>
         </label>
@@ -569,7 +589,7 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
           </label>
           <span id="expense-shares-label" data-i18n="expenses.form.shares" hidden></span>
           <div class="expenses__shares-group" role="group" aria-labelledby="expense-shares-label" hidden>
-            ${members
+            ${sharers
               .map(
                 (m) => `<label class="expenses__share-choice">
               <input type="checkbox" name="share" value="${m.user_id}" />
@@ -636,7 +656,7 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
     // whatever somebody typed into their profile.
     if (form.elements.payer) {
       const options = [...form.elements.payer.options];
-      members.forEach((m, i) => {
+      payers.forEach((m, i) => {
         options[i].textContent = m.is_self ? t("expenses.payer.me", { name: m.display_name }) : m.display_name;
       });
       // The last option is the deliberate "nobody": an expense somebody outside
@@ -657,7 +677,7 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
     // Share checkboxes, labelled the same way as the payer options.
     const shareBoxes = [...card.querySelectorAll('[name="share"]')];
     shareBoxes.forEach((box, i) => {
-      const m = members[i];
+      const m = sharers[i];
       box.nextElementSibling.textContent = m.is_self ? t("expenses.payer.me", { name: m.display_name }) : m.display_name;
     });
 
@@ -684,18 +704,13 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
       // amount was touched -- which is the one moment it is most worth seeing.
       syncPreview();
       form.elements.spentOn.value = editing.spent_on;
-      // The expense's own payer, not the person editing. If they have since
-      // left the trip they are not in the select at all, and the value falls
-      // through to "nobody" rather than silently reassigning the expense to
-      // whoever opened the form.
       if (form.elements.payer) form.elements.payer.value = editing.payer_user_id || "";
       // The server sends the *effective* set, so an expense that was never
       // pinned arrives listing everybody -- which is exactly what it means, and
       // the toggle stays on "everyone". A genuine subset opens the picker with
       // its own people ticked.
-      const editingIDs = editing.share_user_ids || [];
       for (const box of shareBoxes) box.checked = editingIDs.includes(box.value);
-      if (shareAll) shareAll.checked = shareBoxes.every((b) => b.checked);
+      if (shareAll) shareAll.checked = isEveryone(editingIDs);
       // A location deleted since is no longer in the select, and the value
       // falls through to "none" -- which is what the server holds for it too,
       // the column being ON DELETE SET NULL.
@@ -780,15 +795,12 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
       await reload();
     });
 
-    // Everybody ticked is sent as an empty list, not as the full list. Both
-    // mean "everyone" today, but only the empty one *keeps* meaning it when
-    // somebody joins the trip -- so an unrelated edit does not quietly pin an
-    // expense that was never pinned.
     function sharesFromForm() {
-      if (!shareBoxes.length || (shareAll && shareAll.checked)) return [];
-      const checked = shareBoxes.filter((b) => b.checked);
-      if (checked.length === shareBoxes.length) return [];
-      return checked.map((b) => b.value);
+      // A solo trip or a failed member lookup leaves no picker to edit.
+      if (!shareAll) return editingIDs;
+      if (shareAll.checked) return [];
+      const ids = shareBoxes.filter((b) => b.checked).map((b) => b.value);
+      return isEveryone(ids) ? [] : ids;
     }
 
     function payerFromForm(form) {

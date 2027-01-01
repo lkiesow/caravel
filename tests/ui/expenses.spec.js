@@ -158,6 +158,63 @@ test.describe("expenses tab, end to end", () => {
     await expect(page.locator(".expenses__row")).toHaveCount(1);
   });
 
+  async function addOtherMember(request) {
+    const added = await request.post(`/api/trips/${tripId}/members`, {
+      data: { username: OTHER_USER.username, role: "editor" },
+    });
+    expect(added.status()).toBe(201);
+    return (await added.json()).user_id;
+  }
+
+  async function addFerry(page, shares = []) {
+    const created = await page.request.post(`/api/trips/${tripId}/expenses`, {
+      data: { title: "Ferry", amount_minor: 6000, spent_on: "2026-08-20", share_user_ids: shares },
+    });
+    expect(created.status()).toBe(201);
+    return created.json();
+  }
+
+  async function renameWithoutSharePicker(page) {
+    await page.locator(".expenses__row-trigger").click();
+    await page.locator('button[data-value="edit"]').click();
+    const form = page.locator(".expenses__form");
+    await expect(form.locator('[name="shareAll"]')).toHaveCount(0);
+    await form.locator('[name="title"]').fill("Return ferry");
+    await form.locator('button[type="submit"]').click();
+    await expect(page.locator(".expenses__row-title")).toHaveText("Return ferry");
+    const ledger = await page.request.get(`/api/trips/${tripId}/expenses`);
+    return (await ledger.json()).expenses[0].share_user_ids;
+  }
+
+  test("renaming an expense from a solo tab still includes someone who just joined", async ({ page, request }) => {
+    const [ownerId] = (await addFerry(page)).share_user_ids;
+    await page.goto(`/trips/${tripId}/expenses`);
+    await expect(page.locator(".expenses__row-title")).toHaveText("Ferry");
+
+    // The tab still knows only the owner when the edit is saved.
+    const otherId = await addOtherMember(request);
+    const ids = await renameWithoutSharePicker(page);
+    expect(ids.sort()).toEqual([ownerId, otherId].sort());
+  });
+
+  test("renaming an expense keeps a former sharer when the trip is solo again", async ({ page }) => {
+    const otherId = await addOtherMember(page.request);
+    await addFerry(page, [otherId]);
+    expect((await page.request.delete(`/api/trips/${tripId}/members/${otherId}`)).ok()).toBe(true);
+
+    await page.goto(`/trips/${tripId}/expenses`);
+    expect(await renameWithoutSharePicker(page)).toEqual([otherId]);
+  });
+
+  test("renaming an expense keeps a subset when the member list fails to load", async ({ page }) => {
+    const otherId = await addOtherMember(page.request);
+    await addFerry(page, [otherId]);
+    await page.route(`**/api/trips/${tripId}/members`, (route) => route.fulfill({ status: 503, json: {} }));
+
+    await page.goto(`/trips/${tripId}/expenses`);
+    expect(await renameWithoutSharePicker(page)).toEqual([otherId]);
+  });
+
   test("renaming an expense keeps the payer and split after someone leaves", async ({ page }) => {
     const trip = `/api/trips/${tripId}`;
     const ledger = async () => (await page.request.get(`${trip}/expenses`)).json();

@@ -795,9 +795,18 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
       await reload();
     });
 
+    // Everybody ticked is sent as an empty list, not as the full list. Both
+    // mean "everyone" today, but only the empty one *keeps* meaning it when
+    // somebody joins the trip -- so an unrelated edit does not quietly pin an
+    // expense that was never pinned.
     function sharesFromForm() {
-      // A solo trip or a failed member lookup leaves no picker to edit.
-      if (!shareAll) return editingIDs;
+      if (!shareAll) {
+        // A solo trip can still have a former sharer. If the member lookup
+        // failed, the trip count (which excludes the owner) still tells us
+        // when the expense was for a subset.
+        const hasFormer = editingIDs.some((id) => data.former_sharers?.[id] !== undefined);
+        return hasFormer || editingIDs.length < trip.member_count + 1 ? editingIDs : [];
+      }
       if (shareAll.checked) return [];
       const ids = shareBoxes.filter((b) => b.checked).map((b) => b.value);
       return isEveryone(ids) ? [] : ids;

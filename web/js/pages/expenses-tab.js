@@ -846,8 +846,16 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
   // Re-fetched rather than patched in place: the total is the server's answer,
   // so a local edit would have to recompute it here to stay consistent -- which
   // is the second implementation of the arithmetic this tab exists to avoid.
+  //
+  // The members come along, because the share sets in the answer name everyone
+  // on the trip *now*. Held against an older member list, somebody who has just
+  // joined would be shown as having left. If only the members fail to load, the
+  // list we have is still the best one.
   async function reload() {
-    data = await api.get(`/trips/${trip.id}/expenses`);
+    [data, members] = await Promise.all([
+      api.get(`/trips/${trip.id}/expenses`),
+      shared ? api.get(`/trips/${trip.id}/members`).catch(() => members) : members,
+    ]);
     render();
   }
 

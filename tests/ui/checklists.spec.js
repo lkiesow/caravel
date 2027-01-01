@@ -11,6 +11,7 @@
 // lists are what menu.spec.js counts.
 import { test, expect } from "@playwright/test";
 import { login, openAs, OTHER_AUTH_STATE_FILE } from "./helpers/scenarios.js";
+import { holdRoute } from "./helpers/gate.js";
 
 const MOBILE = { width: 324, height: 756 };
 
@@ -356,5 +357,81 @@ test.describe("a checklist tick that fails", () => {
     await expect(box).toBeChecked();
     await expect(page.locator(".checklist-item__error")).toBeHidden();
     await expect(page.locator(".checklist-item__text--done")).toBeVisible();
+  });
+});
+
+// The tab is redrawn when a save is answered, which on a slow connection is
+// while the next item is being typed. That used to wipe the field.
+test.describe("typing while a checklist item is being saved", () => {
+  test.use({ viewport: MOBILE });
+
+  let tripId;
+  let itemInput;
+  let titleInput;
+  const ITEMS = "**/api/checklists/*/items";
+
+  test.beforeEach(async ({ page }) => {
+    await login(page);
+    const res = await page.request.post("/api/trips", { data: { title: "UI suite: checklist typing" } });
+    expect(res.status(), "create the spec's own trip").toBe(201);
+    tripId = (await res.json()).id;
+    const list = await page.request.post(`/api/trips/${tripId}/checklists`, { data: { title: "Packing" } });
+    expect(list.status()).toBe(201);
+
+    await page.goto(`/trips/${tripId}/checklists`);
+    itemInput = page.locator('.checklist-item-form input[name="text"]');
+    titleInput = page.locator('.checklist-new-form input[name="title"]');
+  });
+
+  test.afterEach(async ({ page }) => {
+    if (tripId) await page.request.delete(`/api/trips/${tripId}`);
+    tripId = null;
+  });
+
+  test("keeps the next item, and the cursor in it", async ({ page }) => {
+    const gate = await holdRoute(page, ITEMS);
+    await itemInput.fill("Passport");
+    await itemInput.press("Enter");
+    await gate.arrived(1);
+
+    await expect(itemInput, "the field is free for the next item").toHaveValue("");
+    await page.keyboard.type("Adapter");
+    gate.release();
+
+    await expect(page.locator(".checklist-item label span")).toHaveText(["Passport"]);
+    await expect(itemInput).toHaveValue("Adapter");
+    await expect(itemInput).toBeFocused();
+
+    await page.keyboard.type("s");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".checklist-item label span")).toHaveText(["Passport", "Adapters"]);
+    await expect(itemInput).toHaveValue("");
+  });
+
+  test("leaves another field alone", async ({ page }) => {
+    const gate = await holdRoute(page, ITEMS);
+    await itemInput.fill("Passport");
+    await itemInput.press("Enter");
+    await gate.arrived(1);
+
+    await titleInput.fill("Groceries");
+    gate.release();
+
+    await expect(page.locator(".checklist-item")).toHaveCount(1);
+    await expect(titleInput).toHaveValue("Groceries");
+    await expect(titleInput).toBeFocused();
+  });
+
+  test("puts the text back if saving fails", async ({ page }) => {
+    const gate = await holdRoute(page, ITEMS, { status: 500 });
+    await itemInput.fill("Passport");
+    await itemInput.press("Enter");
+    await gate.arrived(1);
+
+    await page.keyboard.type("Adapter");
+    gate.release();
+
+    await expect(itemInput).toHaveValue("Passport Adapter");
+    await expect(page.locator(".checklist-item")).toHaveCount(0);
   });
 });

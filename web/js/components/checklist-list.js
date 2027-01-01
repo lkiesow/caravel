@@ -65,7 +65,51 @@ export async function renderChecklistList(container, tripId, { readOnly = false,
     ],
   };
 
+  // The fields somebody may be typing in while a redraw happens: every list's
+  // "add item" input, keyed by the list, and the new list's title.
+  const TEXT_FIELDS = '.checklist-item-form input[name="text"], .checklist-new-form input[name="title"]';
+  const fieldKey = (input) => input.closest("[data-checklist-id]")?.dataset.checklistId ?? "";
+  const textField = (key) => [...container.querySelectorAll(TEXT_FIELDS)].find((input) => fieldKey(input) === key);
+
+  // render() rebuilds everything, and it runs when a request is answered, which
+  // on a slow connection is while the next item is being typed. So the text,
+  // the focus and the cursor are carried over.
   function render() {
+    const drafts = [...container.querySelectorAll(TEXT_FIELDS)].map((input) => ({
+      key: fieldKey(input),
+      value: input.value,
+      focused: input === document.activeElement,
+      selection: [input.selectionStart, input.selectionEnd],
+    }));
+    draw();
+    for (const draft of drafts) {
+      const input = textField(draft.key);
+      if (!input) continue;
+      input.value = draft.value;
+      if (!draft.focused) continue;
+      input.focus();
+      input.setSelectionRange(...draft.selection);
+    }
+  }
+
+  // Empties a field for the next entry while `send` saves this one. If that
+  // fails the text goes back, in front of anything typed since, so neither is
+  // lost.
+  async function submitField(input, send) {
+    const key = fieldKey(input);
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    try {
+      await send(text);
+    } catch (err) {
+      const field = textField(key);
+      if (field) field.value = [text, field.value].filter(Boolean).join(" ");
+      throw err;
+    }
+  }
+
+  function draw() {
     container.innerHTML = `
       <div class="checklist-sections"></div>
       <p class="checklists-empty" data-i18n="checklists.empty" hidden></p>
@@ -166,18 +210,18 @@ export async function renderChecklistList(container, tripId, { readOnly = false,
 
     const itemForm = card.querySelector(".checklist-item-form");
     if (itemForm) {
-      guardForm(itemForm, async (e) => {
-        const input = e.target.elements.text;
-        const text = input.value.trim();
-        if (!text) return;
-        const item = await api.post(`/checklists/${checklist.id}/items`, { text });
-        checklist.items.push(item);
-        render();
-        // Re-render rebuilds the whole card (and drops focus with it) - refocus
-        // this checklist's item input so several items can be added in a row
-        // without reaching for the mouse each time.
-        container.querySelector(`[data-checklist-id="${checklist.id}"] .checklist-item-form input`)?.focus();
-      });
+      guardForm(itemForm, (e) =>
+        submitField(e.target.elements.text, async (text) => {
+          const item = await api.post(`/checklists/${checklist.id}/items`, { text });
+          checklist.items.push(item);
+          render();
+          // Pressing the button leaves the focus nowhere once the card is
+          // rebuilt - refocus this checklist's item input so several items can
+          // be added in a row without reaching for the mouse each time. Not if
+          // the user has moved on to another field in the meantime.
+          if (document.activeElement === document.body) textField(checklist.id)?.focus();
+        })
+      );
     }
 
     parent.appendChild(card);
@@ -341,14 +385,13 @@ export async function renderChecklistList(container, tripId, { readOnly = false,
 
     const newForm = container.querySelector(".checklist-new-form");
     if (newForm) {
-      guardForm(newForm, async (e) => {
-        const input = e.target.elements.title;
-        const title = input.value.trim();
-        if (!title) return;
-        const checklist = await api.post(`/trips/${tripId}/checklists`, { title, visibility: newVisibility });
-        checklists.push(checklist);
-        render();
-      });
+      guardForm(newForm, (e) =>
+        submitField(e.target.elements.title, async (title) => {
+          const checklist = await api.post(`/trips/${tripId}/checklists`, { title, visibility: newVisibility });
+          checklists.push(checklist);
+          render();
+        })
+      );
     }
   }
 

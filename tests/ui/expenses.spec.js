@@ -265,6 +265,44 @@ test.describe("expenses tab, end to end", () => {
     }
   });
 
+  test("someone who joins while the tab is open is not shown as having left", async ({ page }) => {
+    await addOtherMember(page.request);
+    await addFerry(page);
+    await page.goto(`/trips/${tripId}/expenses`);
+    await expect(page.locator(".expenses__row-title")).toHaveText("Ferry");
+
+    const user = await page.request.post("/api/admin/users", {
+      data: { username: `joiner-${tripId}`, display_name: "Anna", password: crypto.randomUUID() },
+    });
+    expect(user.status()).toBe(201);
+    const joiner = await user.json();
+    try {
+      const added = await page.request.post(`/api/trips/${tripId}/members`, {
+        data: { username: joiner.username, role: "editor" },
+      });
+      expect(added.status()).toBe(201);
+
+      // Saving re-fetches the ledger, whose share sets now include Anna.
+      const form = page.locator(".expenses__form");
+      await page.locator(".expenses__row-trigger").click();
+      await page.locator('button[data-value="edit"]').click();
+      await form.locator('[name="title"]').fill("Return ferry");
+      await form.locator('button[type="submit"]').click();
+      const row = page.locator(".expenses__row");
+      await expect(row.locator(".expenses__row-title")).toHaveText("Return ferry");
+      await expect(row).not.toContainText("Only for");
+
+      await page.locator(".expenses__row-trigger").click();
+      await page.locator('button[data-value="edit"]').click();
+      await expect(form.locator('[name="shareAll"]')).toBeChecked();
+      await form.locator('[name="shareAll"]').uncheck();
+      await expect(form.getByRole("checkbox", { name: "Anna" })).toBeChecked();
+      await expect(form.locator(".expenses__share-choice", { hasText: "no longer on the trip" })).toHaveCount(0);
+    } finally {
+      await page.request.delete(`/api/admin/users/${joiner.id}`);
+    }
+  });
+
   test("a shared trip shows who paid, a subset share, and a balance that follows from the rows", async ({ page, browser }) => {
     // A real second person on the trip, added the way the Members tab does it.
     const added = await page.request.post(`/api/trips/${tripId}/members`, {

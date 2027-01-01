@@ -129,21 +129,16 @@ func TestStubRunningOutIsAnError(t *testing.T) {
 	}
 }
 
-func TestStubReplaysAfterReset(t *testing.T) {
+func TestStubStartsEveryRunFromTheTop(t *testing.T) {
 	s := newScriptedProvider(stubTurn{Content: "one"}, stubTurn{Content: "two"})
-	ctx := context.Background()
-	for range 2 {
-		if _, err := s.Complete(ctx, chatRequest{}); err != nil {
-			t.Fatalf("first pass: %v", err)
+	for i := range 2 {
+		resp, err := s.forRun(ModeEnrich, "").Complete(context.Background(), chatRequest{})
+		if err != nil {
+			t.Fatalf("run %d: %v", i+1, err)
 		}
-	}
-	s.begin(ModeEnrich, "")
-	resp, err := s.Complete(ctx, chatRequest{})
-	if err != nil {
-		t.Fatalf("after reset: %v", err)
-	}
-	if resp.Content != "one" {
-		t.Errorf("Content = %q, want the script rewound", resp.Content)
+		if resp.Content != "one" {
+			t.Errorf("run %d: Content = %q, want the script from the start", i+1, resp.Content)
+		}
 	}
 }
 
@@ -167,24 +162,52 @@ func TestStubHonorsContextCancellation(t *testing.T) {
 	}
 }
 
-// One stub is built per server and two browser tabs can enrich at once, so the
-// cursor must not race even though the interleaving that results is accepted.
-func TestStubIsSafeForConcurrentUse(t *testing.T) {
-	s := newScriptedProvider(make([]stubTurn, 50)...)
-	var wg sync.WaitGroup
-	for range 10 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range 5 {
-				_, _ = s.Complete(context.Background(), chatRequest{})
+// One stub is built per server, and the browser suite runs several workers
+// against it. Overlapping runs once shared a position in the script, so they
+// took each other's turns and one of them failed.
+//
+// The turns are interleaved by hand rather than with goroutines, so that the
+// overlap happens every time.
+func TestStubRunsDoNotShareTheirScript(t *testing.T) {
+	s := newStubProvider()
+	suggest := s.forRun(ModeSuggest, "things to do in Reykjavik")
+	other := s.forRun(ModeSuggest, "things to do in Reykjavik")
+	enrich := s.forRun(ModeEnrich, "")
+
+	for i, want := range []string{toolWebSearch, toolFetchPage, toolFetchPage, toolPropose} {
+		for name, run := range map[string]*stubProvider{"suggest": suggest, "other": other, "enrich": enrich} {
+			resp, err := run.Complete(context.Background(), chatRequest{})
+			if err != nil {
+				t.Fatalf("%s, turn %d: %v", name, i+1, err)
 			}
-		}()
+			if got := resp.ToolCalls[0].Function.Name; got != want {
+				t.Errorf("%s, turn %d = %s, want %s", name, i+1, got, want)
+			}
+		}
+	}
+}
+
+// The same through the agent, which is what has to ask for a stub per run.
+func TestOverlappingStubRunsAllSucceed(t *testing.T) {
+	a := agentWith()
+	a.provider = newStubProvider()
+	a.geocoder = geocode.New(geocode.StubURL)
+	a.search = &websearch.Stub{}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			out, err := a.Suggest(context.Background(), suggestRequest(), nil)
+			if err != nil {
+				t.Errorf("Suggest: %v", err)
+				return
+			}
+			if len(out.Candidates) != 5 {
+				t.Errorf("candidates = %d, want the scripted 5", len(out.Candidates))
+			}
+		})
 	}
 	wg.Wait()
-	if s.n != 50 {
-		t.Errorf("cursor = %d after 50 calls, want 50", s.n)
-	}
 }
 
 // New must pick the fake for the sentinel and the real client otherwise --

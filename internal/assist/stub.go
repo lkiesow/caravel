@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 )
 
 // The in-process fake provider, selected by CARAVEL_LLM_URL=stub.
@@ -32,7 +31,6 @@ type stubTurn struct {
 }
 
 type stubProvider struct {
-	mu    sync.Mutex
 	turns []stubTurn
 	n     int
 	// byMode holds one script per kind of run. The default stub has two --
@@ -241,21 +239,14 @@ func turnCalling(name, arguments string) stubTurn {
 
 // Complete plays the next scripted turn.
 //
-// Locked because the agent is single-threaded per run but a stub built once
-// and shared by a server is not: two browser tabs enriching at the same time
-// would otherwise race the cursor. Each Complete still advances the same
-// shared script, so concurrent runs interleave -- acceptable for a fake whose
-// only real user is one developer or one CI worker at a time, and noted here
-// so nobody debugs it as a mystery.
+// Not locked: the agent asks for one turn at a time, and each run has a stub of
+// its own (see forRun).
 func (s *stubProvider) Complete(ctx context.Context, req chatRequest) (*chatResponse, error) {
 	// Honour cancellation like the real client, so tests of the agent's
 	// deadline and cancel paths do not silently pass for the wrong reason.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	if s.n >= len(s.turns) {
 		// A script running out means the agent asked for one more turn than
@@ -285,27 +276,30 @@ func (s *stubProvider) Complete(ctx context.Context, req chatRequest) (*chatResp
 	}, nil
 }
 
-// begin selects the script for this kind of run and rewinds it, so one stub
-// can serve several runs. Called by the agent at the start of a run when the
-// provider is a stub.
+// forRun returns a stub that plays the script for this kind of run from the
+// start, with a cursor of its own. Called by the agent at the start of a run
+// when the provider is a stub.
+//
+// A copy per run, because one stub serves the whole server and runs overlap:
+// the browser suite has several workers. With a shared cursor they would take
+// each other's turns, and one of them would find the script exhausted.
 //
 // A provider built by newScriptedProvider has no per-mode scripts and keeps
 // the one it was given whatever mode it is asked for: those are tests that
 // chose their turns deliberately.
-func (s *stubProvider) begin(mode Mode, prompt string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *stubProvider) forRun(mode Mode, prompt string) *stubProvider {
+	run := &stubProvider{turns: s.turns}
 	if script, ok := s.byMode[mode]; ok {
-		s.turns = script
+		run.turns = script
 	}
 	// After the mode, so a prompt-selected script wins: it is the more
 	// specific request of the two.
 	lowered := strings.ToLower(prompt)
 	for word, script := range s.byPrompt {
 		if strings.Contains(lowered, word) {
-			s.turns = script
+			run.turns = script
 			break
 		}
 	}
-	s.n = 0
+	return run
 }

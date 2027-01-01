@@ -424,12 +424,12 @@ func runTask[A any, R any](ctx context.Context, a *Agent, tk task, events func(E
 	runCtx, cancel := context.WithTimeout(userCtx, a.limits.RunDuration)
 	defer cancel()
 
-	// The stub plays a fixed script, so a second run in the same process would
-	// find it exhausted -- and which script it should play depends on what is
-	// being asked for. Real providers are stateless between runs and need
-	// nothing here.
-	if s, ok := a.provider.(*stubProvider); ok {
-		s.begin(tk.mode, tk.user)
+	// The stub plays a fixed script, so every run needs its own position in it
+	// -- and which script it should play depends on what is being asked for.
+	// Real providers are stateless between runs and need nothing here.
+	llm := a.provider
+	if s, ok := llm.(*stubProvider); ok {
+		llm = s.forRun(tk.mode, tk.user)
 	}
 
 	tools := newToolset(a.search, a.fetcher, emit, log)
@@ -493,7 +493,7 @@ func runTask[A any, R any](ctx context.Context, a *Agent, tk task, events func(E
 
 		turnStarted := time.Now()
 		emit(Event{Key: "assist.progress.thinking"})
-		resp, err := a.provider.Complete(runCtx, chatRequest{Messages: messages, Tools: defs})
+		resp, err := llm.Complete(runCtx, chatRequest{Messages: messages, Tools: defs})
 		if err != nil {
 			// A provider call that failed because gathering ran out of time is
 			// not a failure of the run: compose with what is already here.
@@ -652,7 +652,7 @@ func runTask[A any, R any](ctx context.Context, a *Agent, tk task, events func(E
 		"spent_tokens", spent.TotalTokens,
 		"ms", time.Since(started).Milliseconds())
 
-	raw, err := composeAnswer(userCtx, a, tk, messages, proposed, &spent, emit, log)
+	raw, err := composeAnswer(userCtx, a, llm, tk, messages, proposed, &spent, emit, log)
 	if err != nil {
 		return zero, err
 	}
@@ -736,7 +736,7 @@ func findCall(calls []toolCall, name string) (toolCall, bool) {
 // Keeping the second path rather than replacing it matters: a model that never
 // calls propose, or a server that mishandles a tool schema, still gets an
 // answer by the route that has worked since Stage 16.
-func composeAnswer[A any](userCtx context.Context, a *Agent, tk task, messages []chatMessage, proposed *A, spent *usage, emit func(Event), log *slog.Logger) (*A, error) {
+func composeAnswer[A any](userCtx context.Context, a *Agent, llm provider, tk task, messages []chatMessage, proposed *A, spent *usage, emit func(Event), log *slog.Logger) (*A, error) {
 	if proposed != nil {
 		return proposed, nil
 	}
@@ -753,7 +753,7 @@ func composeAnswer[A any](userCtx context.Context, a *Agent, tk task, messages [
 
 	var raw A
 	composeStarted := time.Now()
-	used, attempts, err := completeJSON(finalCtx, a.provider, chatRequest{Messages: messages, Format: tk.format}, &raw)
+	used, attempts, err := completeJSON(finalCtx, llm, chatRequest{Messages: messages, Format: tk.format}, &raw)
 	*spent = addUsage(*spent, used)
 	// Logged either way. The composing turn resends the whole conversation, so
 	// it is the slowest single request of a run by a wide margin and the one

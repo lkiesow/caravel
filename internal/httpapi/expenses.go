@@ -64,6 +64,11 @@ type expenseResponse struct {
 	// rather than an empty array. So the client never implements the
 	// empty-means-everyone rule, and cannot disagree with the server about it.
 	ShareUserIDs []string `json:"share_user_ids"`
+	// SharedWithEveryone is whether the expense follows the trip, that is, has
+	// no stored shares. ShareUserIDs cannot tell: a subset can name everybody
+	// who is on the trip right now. A client that edits something else needs to
+	// know, so that it neither pins the expense nor unpins it.
+	SharedWithEveryone bool `json:"shared_with_everyone"`
 	// ShareMinor is what one of those people owes for this expense, from
 	// splitAmount over ConvertedMinor -- so it is in the trip's main currency,
 	// like every other figure the client adds up. The reading user's own share
@@ -186,27 +191,30 @@ func (p *expenseNamer) locationTitle(ctx context.Context, locationID *string) *s
 	return title
 }
 
-// toResponse builds one row. shareIDs is the effective share set, already
-// resolved by the caller, and readerID is whose share to report.
+// toResponse builds one row. storedShares is what the table holds for the
+// expense, participants is everyone on the trip, and readerID is whose share to
+// report.
 //
 // e is the expense as stored -- what was paid, in the currency it was paid in.
 // convertedMinor is that amount in the trip's main currency, converted once by
 // the caller, and it is what the share is split from.
-func (p *expenseNamer) toResponse(ctx context.Context, e db.Expense, convertedMinor int64, mainCurrency string, shareIDs []string, readerID string) expenseResponse {
+func (p *expenseNamer) toResponse(ctx context.Context, e db.Expense, convertedMinor int64, mainCurrency string, storedShares, participants []string, readerID string) expenseResponse {
+	shareIDs := effectiveShares(storedShares, participants)
 	resp := expenseResponse{
-		ID:               e.ID,
-		TripID:           e.TripID,
-		Title:            e.Title,
-		AmountMinor:      e.AmountMinor,
-		Currency:         expenseCurrency(e, mainCurrency),
-		ConvertedMinor:   convertedMinor,
-		SpentOn:          e.SpentOn,
-		PayerUserID:      e.PayerUserID,
-		PayerDisplayName: p.name(ctx, e.PayerUserID),
-		ShareUserIDs:     shareIDs,
-		LocationID:       e.LocationID,
-		LocationTitle:    p.locationTitle(ctx, e.LocationID),
-		CreatedAt:        e.CreatedAt.UTC().Format(time.RFC3339),
+		ID:                 e.ID,
+		TripID:             e.TripID,
+		Title:              e.Title,
+		AmountMinor:        e.AmountMinor,
+		Currency:           expenseCurrency(e, mainCurrency),
+		ConvertedMinor:     convertedMinor,
+		SpentOn:            e.SpentOn,
+		PayerUserID:        e.PayerUserID,
+		PayerDisplayName:   p.name(ctx, e.PayerUserID),
+		ShareUserIDs:       shareIDs,
+		SharedWithEveryone: len(storedShares) == 0,
+		LocationID:         e.LocationID,
+		LocationTitle:      p.locationTitle(ctx, e.LocationID),
+		CreatedAt:          e.CreatedAt.UTC().Format(time.RFC3339),
 	}
 	if share, ok := splitAmount(convertedMinor, shareIDs)[readerID]; ok {
 		resp.ShareMinor = &share
@@ -512,11 +520,11 @@ func (s *Server) handleListExpenses(w http.ResponseWriter, r *http.Request) {
 	var total int64
 	for i, e := range expenses {
 		rows[i] = namer.toResponse(r.Context(), e, converted[i].AmountMinor, trip.Currency,
-			effectiveShares(byExpense[e.ID], participants), me.ID)
+			byExpense[e.ID], participants, me.ID)
 		total += converted[i].AmountMinor
 	}
 	// The effective share set per expense, which is what the balance arithmetic
-	// needs and what the rows above were already built from.
+	// needs.
 	effective := map[string][]string{}
 	for _, e := range expenses {
 		effective[e.ID] = effectiveShares(byExpense[e.ID], participants)
@@ -693,7 +701,7 @@ func (s *Server) writeExpense(w http.ResponseWriter, r *http.Request, trip db.Tr
 	me, _ := auth.UserFromContext(r.Context())
 	writeJSON(w, status, s.newExpenseNamer().toResponse(r.Context(), e,
 		convertMinor(e.AmountMinor, rate), trip.Currency,
-		effectiveShares(stored, participants), me.ID))
+		stored, participants, me.ID))
 }
 
 func (s *Server) handleDeleteExpense(w http.ResponseWriter, r *http.Request) {

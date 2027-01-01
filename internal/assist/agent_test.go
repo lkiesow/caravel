@@ -968,7 +968,7 @@ func proposeCall(t *testing.T, p modelProposal) stubTurn {
 // composing request at all. Before this, the model spent a round trip saying
 // "I have enough" and the answer took a second one.
 func TestAProposeCallAnswersWithoutASecondRequest(t *testing.T) {
-	a := agentWith(
+	a, rec := recordingAgent(
 		turnCalling(toolWebSearch, `{"query":"Kex"}`),
 		proposeCall(t, modelProposal{Category: "stay", Tags: "hostel", Notes: "A hostel."}),
 		// Deliberately scripted but unreachable: if the loop still asks for a
@@ -984,9 +984,8 @@ func TestAProposeCallAnswersWithoutASecondRequest(t *testing.T) {
 	}
 
 	// The third scripted turn must be untouched.
-	stub := a.provider.(*stubProvider)
-	if stub.n != 2 {
-		t.Errorf("the provider was called %d times, want 2 -- a composing request was still made", stub.n)
+	if n := len(rec.sent); n != 2 {
+		t.Errorf("the provider was called %d times, want 2 -- a composing request was still made", n)
 	}
 	for _, f := range p.Fields {
 		if strings.Contains(f.Proposed, "SHOULD NOT BE USED") {

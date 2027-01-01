@@ -800,13 +800,11 @@ export async function renderExpensesTab(container, trip, { readOnly = false, sha
     // somebody joins the trip -- so an unrelated edit does not quietly pin an
     // expense that was never pinned.
     function sharesFromForm() {
-      if (!shareAll) {
-        // A solo trip can still have a former sharer. If the member lookup
-        // failed, the trip count (which excludes the owner) still tells us
-        // when the expense was for a subset.
-        const hasFormer = editingIDs.some((id) => data.former_sharers?.[id] !== undefined);
-        return hasFormer || editingIDs.length < trip.member_count + 1 ? editingIDs : [];
-      }
+      // Without a picker -- a solo trip, or the member lookup failed -- nobody
+      // can have changed the split, so it goes back the way it came. The server
+      // says which kind it was: the members and the trip's member count this
+      // page loaded may be older than the expense.
+      if (!shareAll) return editing?.shared_with_everyone ? [] : editingIDs;
       if (shareAll.checked) return [];
       const ids = shareBoxes.filter((b) => b.checked).map((b) => b.value);
       return isEveryone(ids) ? [] : ids;

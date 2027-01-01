@@ -25,18 +25,19 @@ type expenseList struct {
 	Currency   string `json:"currency"`
 	TotalMinor int64  `json:"total_minor"`
 	Expenses   []struct {
-		ID               string   `json:"id"`
-		Title            string   `json:"title"`
-		AmountMinor      int64    `json:"amount_minor"`
-		Currency         string   `json:"currency"`
-		ConvertedMinor   int64    `json:"converted_minor"`
-		SpentOn          string   `json:"spent_on"`
-		PayerUserID      *string  `json:"payer_user_id"`
-		PayerDisplayName *string  `json:"payer_display_name"`
-		ShareUserIDs     []string `json:"share_user_ids"`
-		ShareMinor       *int64   `json:"share_minor"`
-		LocationID       *string  `json:"location_id"`
-		LocationTitle    *string  `json:"location_title"`
+		ID                 string   `json:"id"`
+		Title              string   `json:"title"`
+		AmountMinor        int64    `json:"amount_minor"`
+		Currency           string   `json:"currency"`
+		ConvertedMinor     int64    `json:"converted_minor"`
+		SpentOn            string   `json:"spent_on"`
+		PayerUserID        *string  `json:"payer_user_id"`
+		PayerDisplayName   *string  `json:"payer_display_name"`
+		ShareUserIDs       []string `json:"share_user_ids"`
+		SharedWithEveryone bool     `json:"shared_with_everyone"`
+		ShareMinor         *int64   `json:"share_minor"`
+		LocationID         *string  `json:"location_id"`
+		LocationTitle      *string  `json:"location_title"`
 	} `json:"expenses"`
 	Balances struct {
 		People []struct {
@@ -759,6 +760,36 @@ func TestUpdateKeepsAnExpenseParticipantWhoLeft(t *testing.T) {
 			t.Errorf("adding back %s: got %d, want 400", field, w.Code)
 		}
 	}
+}
+
+// A subset can come to name everybody who is left on the trip. It is still a
+// subset, and the ids alone no longer show that.
+func TestExpenseSaysWhetherItIsSharedWithEveryone(t *testing.T) {
+	ts := newTestServer(t)
+	owner := ts.login("owner")
+	ts.login("bram")
+	ts.login("cleo")
+	tripID, ids := tripWithThree(t, ts, owner)
+
+	ts.mustCreate(http.MethodPost, "/api/trips/"+tripID+"/expenses", owner,
+		`{"title":"Everyone","amount_minor":900,"spent_on":"2026-08-20"}`, http.StatusCreated)
+	ts.mustCreate(http.MethodPost, "/api/trips/"+tripID+"/expenses", owner,
+		`{"title":"Subset","amount_minor":900,"spent_on":"2026-08-20","share_user_ids":["`+
+			ids["owner"]+`","`+ids["bram"]+`"]}`, http.StatusCreated)
+
+	check := func(when string) {
+		t.Helper()
+		for _, e := range ts.listExpenses(owner, tripID).Expenses {
+			if want := e.Title == "Everyone"; e.SharedWithEveryone != want {
+				t.Errorf("%s, %s: shared_with_everyone = %v, want %v", when, e.Title, e.SharedWithEveryone, want)
+			}
+		}
+	}
+	check("with three on the trip")
+	if _, err := ts.Store.DeleteTripMember(context.Background(), tripID, ids["cleo"]); err != nil {
+		t.Fatal(err)
+	}
+	check("after the third left")
 }
 
 // Updating replaces the whole set rather than adding to it: the request states

@@ -215,6 +215,20 @@ test.describe("expenses tab, end to end", () => {
     expect(await renameWithoutSharePicker(page)).toEqual([otherId]);
   });
 
+  test("renaming an expense keeps a subset when someone joined after the trip page loaded", async ({ page }) => {
+    await page.goto(`/trips/${tripId}/locations`);
+    // At this width the tab is in the "More" menu.
+    const more = page.locator(".trip-tabs__more-slot");
+    await expect(more.locator(".menu__trigger")).toBeVisible();
+
+    // The tab loads the new expense, but the page still takes the trip for solo.
+    const otherId = await addOtherMember(page.request);
+    await addFerry(page, [otherId]);
+    await more.locator(".menu__trigger").click();
+    await more.locator('[data-value="expenses"]').click();
+    expect(await renameWithoutSharePicker(page)).toEqual([otherId]);
+  });
+
   test("renaming an expense keeps the payer and split after someone leaves", async ({ page }) => {
     const trip = `/api/trips/${tripId}`;
     const ledger = async () => (await page.request.get(`${trip}/expenses`)).json();

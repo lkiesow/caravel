@@ -35,6 +35,18 @@ async function entryMenu(row, label) {
   await row.locator(`.menu__dropdown button:has-text("${label}")`).click();
 }
 
+// Resolves once the server has stored a new order. The tab redraws before it
+// sends the request, so the order on screen does not mean that it was saved.
+// Call this before the press that triggers the request.
+function orderSaved(page) {
+  return page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/entries/order") &&
+      r.request().method() === "PUT" &&
+      r.ok(),
+  );
+}
+
 test.describe("itinerary entry order", () => {
   test.use({ viewport: MOBILE });
 
@@ -118,11 +130,16 @@ test.describe("itinerary entry order", () => {
     ).toBeDisabled();
     await page.keyboard.press("Escape");
 
-    // Move the last one to the top, two goes through the menu.
+    // Move the last one to the top, two goes through the menu. The first save
+    // has to finish before the second press, or its response could be taken for
+    // the second one's.
+    const firstSave = orderSaved(page);
     await entryMenu(rows.nth(2), "Move earlier");
     await expect(page.locator(".itinerary-day__entries > li")).toHaveCount(3);
     expect(await entryTitles(page)).toEqual(["Breakfast", "Dinner", "Museum"]);
+    await firstSave;
 
+    const secondSave = orderSaved(page);
     await entryMenu(rows.nth(1), "Move earlier");
     expect(await entryTitles(page)).toEqual(["Dinner", "Breakfast", "Museum"]);
 
@@ -141,7 +158,9 @@ test.describe("itinerary entry order", () => {
       title: "Dinner",
     });
 
-    // And it was actually saved, not just drawn.
+    // And it was actually saved, not just drawn. Reloading while the request is
+    // still in flight would abort it.
+    await secondSave;
     await page.reload();
     await expect(page.locator(".itinerary-day__entries > li")).toHaveCount(3);
     expect(
